@@ -1,7 +1,7 @@
 # Hullbreaker
 
 A Linux-native space combat game written in C++17 on Vulkan, in the spirit of Everspace.
-You fly one fighter built from more than 400 individual parts. Every part has its own
+Choose the Kestrel fighter or the heavier Mule freighter. Every part has its own
 health and can be shot off, and the ship's performance is recomputed from whatever is
 still attached.
 
@@ -40,7 +40,8 @@ headless checks of the damage and flight model.
 | X | Brake to a stop |
 | Z | Flight assist on / off |
 | LMB / RMB | Fire weapon slot 1 (port) / slot 2 (starboard) |
-| Tab, R | Next target, nearest target |
+| Tab / Shift+Tab, Mouse wheel | Next / previous hostile target |
+| R | Target the nearest hostile |
 | F | Centre the steering cursor |
 | I | Invert pitch |
 | H / F1 | Show controls |
@@ -52,6 +53,8 @@ headless checks of the damage and flight model.
 
 In the menu, Left / Right changes the difficulty; in the hangar, F does, and dragging the ship
 view with the left or right mouse button orbits the ship. Scroll to zoom in or out.
+Click the ship name or press C to switch hulls. Both hulls accept the same weapons.
+Quick Launch picks a playable hull and rolls each weapon slot independently.
 
 ## How it works
 
@@ -89,7 +92,7 @@ they are solid: flying into one hurts.
 
 **Sectors.** Each game generates one of six environments from a seed: asteroid belt,
 nebula, planetary orbit, stellar corona, ice field or ship graveyard, with 2 to 6 enemy
-ships carrying random loadouts and pilot skill.
+Sable raiders carrying random loadouts and pilot skill.
 
 **Difficulty.** Four levels (Rookie, Pilot, Veteran, Ace) set how many raiders spawn, how
 hard and how accurately they shoot, and how many attack at once while the rest hold back.

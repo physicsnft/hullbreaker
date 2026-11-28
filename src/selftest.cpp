@@ -10,8 +10,8 @@ void check(bool ok, const char* what) {
   std::printf("  [%s] %s\n", ok ? "PASS" : "FAIL", what);
   if (!ok) ++g_fail;
 }
-void fresh(World& w, int w0, int w1) {
-  w.generate(42, SEC_BELT, w0, w1, false);
+void fresh(World& w, int w0, int w1, ShipType type = ShipType::Kestrel) {
+  w.generate(42, SEC_BELT, w0, w1, false, type);
   w.asteroids.clear();
 }
 void run(World& w, float secs, const Controls& c) {
@@ -117,6 +117,37 @@ int runSelfTest() {
   check(shotsHalf < shotsFull * 0.85f && shotsHalf > 5, "a damaged cannon still works, but fires slower and misfires");
   check(shotsDead == 0, "a destroyed cannon cannot fire");
 
+  std::printf("Freighter\n");
+  World fighter, freighter;
+  fresh(fighter, W_PULSE, W_RAIL);
+  fresh(freighter, W_PULSE, W_RAIL, ShipType::Freighter);
+  const Ship& mule = freighter.player().ship;
+  const float ladenMass = mule.stats.mass;
+  check(freighter.player().callsign == shipDesign(ShipType::Freighter).callsign &&
+        ladenMass > 2 * fighter.player().ship.stats.mass, "the selected freighter spawns with a heavier hull");
+  run(fighter, 1, burn);
+  run(freighter, 1, burn);
+  check(length(freighter.player().vel) < length(fighter.player().vel) * 0.75f,
+        "the loaded freighter accelerates more slowly");
+  run(fighter, 0.25f, roll);
+  run(freighter, 0.25f, roll);
+  check(std::fabs(freighter.player().angVel.z) < std::fabs(fighter.player().angVel.z) * 0.70f,
+        "the freighter responds more slowly to roll");
+  Controls yaw;
+  yaw.yaw = 1;
+  run(fighter, 1, yaw);
+  run(freighter, 1, yaw);
+  check(std::fabs(freighter.player().angVel.y) < std::fabs(fighter.player().angVel.y) * 0.70f,
+        "the freighter has a slower sustained turn");
+  check(freighter.debugDestroy("CARGO POD 2") && mule.stats.mass < ladenMass &&
+        freighter.player().partsLost > 1 && !freighter.debris.empty() && freighter.player().alive &&
+        mule.stats.engine[0] == 1 && mule.stats.engine[1] == 1,
+        "a cargo pod detaches with its fittings while both engines stay online");
+  run(freighter, 1, fire);
+  check(freighter.player().shotsFired > 0, "the freighter fires the selected weapon");
+  check(freighter.debugDestroy("PORT CARGO SIDE RAIL") && mule.stats.weapon[0] == 0 && mule.stats.weapon[1] > 0,
+        "losing a freighter rail disables only the weapon mounted on it");
+
   std::printf("Ship loss\n");
   fresh(w, W_PULSE, W_RAIL);
   w.debugDestroy("COCKPIT");
@@ -173,6 +204,38 @@ int runSelfTest() {
     varied &= length(a.ships[1].pos - b.ships[1].pos) > 1.0f;
   }
   check(varied, "every sector type generates, and different seeds give different enemies");
+
+  std::printf("Enemy raiders\n");
+  World raid;
+  raid.generate(42, SEC_BELT, W_PULSE, W_RAIL, true);
+  bool allRaiders = raid.enemiesTotal > 0;
+  for (const ShipEntity& enemy : raid.ships) {
+    if (enemy.player) continue;
+    allRaiders &= enemy.ship.type == ShipType::Raider && enemy.ship.stats.engine[0] == 1 &&
+                  enemy.ship.stats.engine[1] == 1 && enemy.ship.stats.weapon[0] > 0 && enemy.ship.stats.weapon[1] > 0;
+  }
+  check(raid.player().ship.type == ShipType::Kestrel && allRaiders,
+        "enemies spawn in dedicated raider hulls with functioning engines and weapons");
+  float sparHit;
+  const Ship& raider = raid.ships[1].ship;
+  int struck = raider.raycast(Vec3(2.83f, 4, -6.8f), Vec3(0, -1, 0), 8, sparHit);
+  check(struck >= 0 && raider.parts[struck].name == "STBD SPAR CAP",
+        "shots hit the raider's detachable outrigger armor");
+
+  std::printf("Target selection\n");
+  raid.player().target = 1;
+  raid.ships[2].alive = false;
+  raid.cycleTarget(1);
+  check(raid.player().target == 3, "forward targeting skips destroyed enemies");
+  raid.cycleTarget(-1);
+  check(raid.player().target == 1, "reverse targeting skips destroyed enemies");
+  raid.cycleTarget(-1);
+  check(raid.player().target == static_cast<int>(raid.ships.size()) - 1,
+        "reverse targeting wraps around and skips the player");
+  for (auto& entity : raid.ships)
+    if (!entity.player) entity.alive = false;
+  raid.cycleTarget(-1);
+  check(raid.player().target == -1, "cycling clears the target when no hostiles remain");
 
   std::printf("Difficulty (10 simulated matches each, the computer flying the player's ship)\n");
   int wins[DIFFICULTY_COUNT] = {0};

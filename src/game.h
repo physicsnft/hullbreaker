@@ -1,4 +1,5 @@
 #pragma once
+#include "ship.h"
 #include <cstdint>
 #include <string>
 
@@ -9,6 +10,7 @@ struct GameOptions {
   std::string start = "menu"; // menu | hangar | play
   uint32_t seed = 0;          // 0 = random
   int sector = -1;            // -1 = random
+  ShipType ship = ShipType::Kestrel;
   int weapon[2] = {0, 3};
   // testing / demo
   int frames = 0;             // quit after N frames (0 = run forever)

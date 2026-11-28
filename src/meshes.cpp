@@ -610,6 +610,27 @@ void buildShipMeshes(std::vector<MeshData>& out) {
     out[M_RING] = lathe(ring, unused, 1e9f, 0, 0, 32);
   }
   out[M_POD] = lathe({Vec3(-0.5f, 0.02f, 0), Vec3(-0.44f, 0.2f, 0), Vec3(-0.34f, 0.35f, 0), Vec3(-0.18f, 0.46f, 0), Vec3(0.02f, 0.5f, 0), Vec3(0.24f, 0.48f, 0), Vec3(0.4f, 0.4f, 0), Vec3(0.5f, 0.27f, 0), Vec3(0.5f, 0.02f, 0)}, unused, 1e9f, 0, 0, 24);
+  // Wide armored bow with a low bumper, chamfered cheeks and a raised bridge roof.
+  out[M_S_FREIGHTER_BRIDGE] = loftBody([](float z) {
+    float bow = clampf((z + 9.62f) / 1.12f, 0.0f, 1.0f);
+    float shoulder = smoothstepf(0.0f, 1.0f, bow);
+    float tail = smoothstepf(-6.10f, -5.02f, z);
+    return Sec{z, 2.32f + 0.98f * shoulder - 0.30f * tail,
+               0.98f + 0.69f * shoulder - 0.35f * tail, 0.94f, 0.0f, 3.8f};
+  }, -9.62f, -5.02f, g_info[M_S_FREIGHTER_BRIDGE], 44, 0.12f);
+  // Central armored capsule and the two forward spars of the raider.
+  out[M_S_RAIDER_HULL] = loftBody([](float z) {
+    float bow = smoothstepf(-5.7f, -3.2f, z);
+    float stern = smoothstepf(2.4f, 6.75f, z);
+    return Sec{z, 0.94f + 1.0f * bow - 0.60f * stern,
+               0.36f + 0.65f * bow - 0.34f * stern, 0.51f + 0.40f * bow - 0.22f * stern, 0, 4.2f};
+  }, -5.7f, 6.75f, g_info[M_S_RAIDER_HULL], 40);
+  out[M_S_RAIDER_SPAR] = loftBody([](float z) {
+    float tip = smoothstepf(-8.95f, -6.68f, z);
+    float root = smoothstepf(-3.2f, -0.5f, z);
+    return Sec{z, 0.22f + 0.44f * tip + 0.13f * root, 0.18f + 0.33f * tip + 0.16f * root,
+               0.16f + 0.3f * tip + 0.15f * root, -0.19f, 5.4f};
+  }, -8.95f, 2.32f, g_info[M_S_RAIDER_SPAR], 32);
   // The shoulders taper inboard before the inlet lip to leave the bore clear.
   out[M_S_ENGINE_SHOULDER] = loftBody([](float z) {
     float t = (z + 3.7f) / 6.8f;

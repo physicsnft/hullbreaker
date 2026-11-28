@@ -18,6 +18,7 @@ static void usage() {
       "  --sector N             0 belt, 1 nebula, 2 planet, 3 star, 4 ice, 5 graveyard\n"
       "  --weapons A,B          starting loadout, 0..5 (pulse, gatling, ion, rail, plasma, missile)\n"
       "  --start menu|hangar|play\n"
+      "  --ship kestrel|freighter choose the starting hull\n"
       "  --difficulty N         0 rookie, 1 pilot (default), 2 veteran, 3 ace\n"
       "  --nosound              run without audio\n"
       "  --texsize N            surface texture resolution: 512, 1024, 2048 (default) or 4096\n"
@@ -41,6 +42,12 @@ int main(int argc, char** argv) {
     else if (is("--seed")) o.seed = (uint32_t)std::strtoul(next(), nullptr, 10);
     else if (is("--sector")) o.sector = std::atoi(next());
     else if (is("--start")) o.start = next();
+    else if (is("--ship")) {
+      std::string name = next();
+      if (name == "freighter") o.ship = ShipType::Freighter;
+      else if (name == "kestrel") o.ship = ShipType::Kestrel;
+      else { std::fprintf(stderr, "Unknown ship: %s\n", name.c_str()); return 1; }
+    }
     else if (is("--validate")) o.validation = true;
     else if (is("--autopilot")) o.autopilot = true;
     else if (is("--frames")) o.frames = std::atoi(next());

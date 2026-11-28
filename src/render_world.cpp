@@ -165,11 +165,14 @@ void renderHangar(FrameData& fd, const Ship& ship, const Ship* parked, float tim
     lamp(Vec3(std::cos(a) * 14.7f, 0.1f, std::sin(a) * 14.7f), Vec3(0.5f, 0.16f, 0.5f), amber, on ? 3.5f : 0.5f);
   }
   const Vec3 shipPos(0, 2.9f, 0);
+  const bool freighter = ship.type == ShipType::Freighter;
+  float cradleX = freighter ? 1.35f : 0.7f;
+  float cradleTop = freighter ? 1.40f : 1.67f;
   for (int sx = -1; sx <= 1; sx += 2) {
-    box(Vec3(sx * 0.7f, 0.34f, 1.0f), Vec3(1.3f, 0.2f, 4.4f), dark, 0.7f);
+    box(Vec3(sx * cradleX, 0.34f, 1.0f), Vec3(1.3f, 0.2f, 4.4f), dark, 0.7f);
     for (float z = -0.2f; z <= 2.3f; z += 2.4f) {
-      box(Vec3(sx * 0.7f, 1.0f, z), Vec3(0.45f, 1.3f, 0.45f), trim, 0.3f);
-      box(Vec3(sx * 0.7f, 1.62f, z), Vec3(0.8f, 0.1f, 0.9f), dark, 0.7f);
+      box(Vec3(sx * cradleX, (cradleTop + 0.24f) * 0.5f, z), Vec3(0.45f, cradleTop - 0.44f, 0.45f), trim, 0.3f);
+      box(Vec3(sx * cradleX, cradleTop - 0.05f, z), Vec3(0.8f, 0.1f, 0.9f), dark, 0.7f);
     }
   }
   renderShipModel(fd, ship, shipPos, I, time);

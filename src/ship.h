@@ -63,7 +63,18 @@ struct ShipStats {
   bool dead = false;
 };
 
+enum class ShipType { Kestrel, Freighter, Raider };
+
+struct ShipDesign {
+  const char* name;
+  const char* callsign;
+  float thrust, steering, speed;
+};
+
+const ShipDesign& shipDesign(ShipType type);
+
 struct Ship {
+  ShipType type = ShipType::Kestrel;
   std::vector<Part> parts;
   ShipStats stats;
   Vec3 muzzle[2];
@@ -73,13 +84,16 @@ struct Ship {
   Vec3 baseCom; // centre of mass of the undamaged ship; the engines are trimmed to thrust through it
   Vec3 glow;
 
-  void build(const Palette& pal, int w0, int w1, uint32_t seed);
+  void build(const Palette& pal, int w0, int w1, uint32_t seed, ShipType type = ShipType::Kestrel);
   void recompute();
   // ray in ship-local space; returns the nearest part hit with 0 <= t <= tMax, or -1
   int raycast(const Vec3& o, const Vec3& d, float tMax, float& tHit, const int* ignore = nullptr, int nIgnore = 0) const;
   int nearestPart(const Vec3& p) const;
   void subtree(int idx, std::vector<int>& out) const;
   int aliveCount() const;
+
+ private:
+  void buildKestrel(const Palette& pal, int w0, int w1, uint32_t seed);
 };
 
 const char* sideName(int sys);

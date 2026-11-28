@@ -30,6 +30,7 @@ enum MeshId {
   M_RING,    // band with a rounded section (clamps, coils, cooling rings)
   M_POD,     // streamlined pod, pointed at both ends
   M_S_ARMOR0, M_S_ARMOR_LAST = M_S_ARMOR0 + 95, // fuselage skin plates: band * 8 + sector
+  M_S_FREIGHTER_BRIDGE, M_S_RAIDER_HULL, M_S_RAIDER_SPAR,
   M_S_ENGINE_SHOULDER, M_S_ENGINE_JACKET,
   M_S_WING0, M_S_WING_LAST = M_S_WING0 + 5,
   M_S_WING_PLATE0, M_S_WING_PLATE_LAST = M_S_WING_PLATE0 + 55,

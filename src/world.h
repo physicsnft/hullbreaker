@@ -181,7 +181,7 @@ class World {
   float enemyDamageMul = 0.32f;
   Vec3 lastPlayerPos;
 
-  void generate(uint32_t seed, int sectorType, int w0, int w1, bool withEnemies = true);
+  void generate(uint32_t seed, int sectorType, int w0, int w1, bool withEnemies = true, ShipType type = ShipType::Kestrel);
   void update(float dt);
   ShipEntity& player() { return ships[0]; }
   const ShipEntity& player() const { return ships[0]; }

@@ -232,7 +232,7 @@ void World::spawnEnemies(Rng& r) {
     int w0 = r.irange(0, 2);                        // every raider carries one light weapon...
     int w1 = r.chance(0.6f) ? r.irange(3, 5) : r.irange(0, 2); // ...and usually a heavy one
     if (r.chance(0.5f)) std::swap(w0, w1);
-    e.ship.build(PAL_ENEMY[r.irange(0, 2)], w0, w1, (uint32_t)r.next());
+    e.ship.build(PAL_ENEMY[r.irange(0, 2)], w0, w1, (uint32_t)r.next(), ShipType::Raider);
     if (i % 2 == 0) groupDir = normalize(Vec3(r.range(-1, 1), r.range(-0.3f, 0.3f), r.range(-1.0f, 0.35f)));
     e.pos = groupDir * r.range(1300, 2100) + r.unit() * 90.0f;
     e.rot = lookRotation(-e.pos);
@@ -249,7 +249,7 @@ void World::spawnEnemies(Rng& r) {
   enemiesTotal = enemiesAlive = n;
 }
 
-void World::generate(uint32_t seed, int sectorType, int w0, int w1, bool withEnemies) {
+void World::generate(uint32_t seed, int sectorType, int w0, int w1, bool withEnemies, ShipType type) {
   rng = Rng(seed ^ 0xA5A5u);
   difficulty = difficulty < 0 ? 0 : (difficulty >= DIFFICULTY_COUNT ? DIFFICULTY_COUNT - 1 : difficulty);
   enemyDamageMul = DIFFICULTY[difficulty].damage;
@@ -262,9 +262,9 @@ void World::generate(uint32_t seed, int sectorType, int w0, int w1, bool withEne
 
   ShipEntity p;
   p.id = 0; p.team = 0; p.player = true;
-  p.ship.build(PAL_PLAYER, w0, w1, seed);
+  p.ship.build(PAL_PLAYER, w0, w1, seed, type);
   p.shieldMax = p.shield = 140;
-  p.callsign = "KESTREL";
+  p.callsign = shipDesign(type).callsign;
   p.skill = 1.0f;
   ships.push_back(std::move(p));
   if (withEnemies) spawnEnemies(r);
@@ -590,6 +590,7 @@ void World::stepShip(ShipEntity& s, float dt) {
   const ShipStats& st = s.ship.stats;
   const Controls& in = s.in;
   const float bm = s.ship.baseMass;
+  const ShipDesign& design = shipDesign(s.ship.type);
   Quat q = s.rot;
   Vec3 vl = rotate(conj(q), s.vel);
 
@@ -597,15 +598,16 @@ void World::stepShip(ShipEntity& s, float dt) {
   float engSum = 0.5f * (st.engine[0] + st.engine[1]);
   s.boosting = in.boost && s.energy > 2.0f && in.thrust > 0.1f && engSum > 0;
   float boostMul = s.boosting ? kBoostThrust : 1.0f;
-  float Fmain = kMainAccel * bm * engSum * boostMul;
-  float Fretro = kRetroAccel * bm * st.rcs;
-  float Flat = kRcsAccel * bm * st.rcs;
+  float mainForce = kMainAccel * bm * design.thrust;
+  float Fmain = mainForce * engSum * boostMul;
+  float Fretro = kRetroAccel * bm * design.thrust * st.rcs;
+  float Flat = kRcsAccel * bm * design.thrust * st.rcs;
 
   Vec3 F(0, 0, 0);
   if (in.assist || in.brake) {
     // flight assist: the computer fires thrusters to chase a target velocity. It is still
     // bound by the thrust that is physically available.
-    float vmax = s.boosting ? kBoostSpeed : kMaxSpeed;
+    float vmax = (s.boosting ? kBoostSpeed : kMaxSpeed) * design.speed;
     Vec3 want(in.strafeX * kStrafeSpeed, in.strafeY * kStrafeSpeed, in.thrust > 0 ? -in.thrust * vmax : -in.thrust * kReverseSpeed);
     if (in.brake) want = Vec3(0, 0, 0);
     F = (want - vl) * (2.6f * st.mass);
@@ -621,7 +623,7 @@ void World::stepShip(ShipEntity& s, float dt) {
   // ---- each engine pushes at its own nozzle: uneven thrust twists the ship
   Vec3 torque(0, 0, 0);
   for (int e = 0; e < 2; ++e) {
-    float Fe = s.mainOut * kMainAccel * bm * 0.5f * st.engine[e] * boostMul;
+    float Fe = s.mainOut * mainForce * 0.5f * st.engine[e] * boostMul;
     // the drive keeps burning at part power while the throttle is held, even when the computer needs little thrust
     float burn = std::max(s.mainOut, in.thrust > 0 ? 0.38f * in.thrust : 0.0f);
     s.engineOut[e] = burn * st.engine[e] * (s.boosting ? 1.5f : 1.0f);
@@ -636,15 +638,16 @@ void World::stepShip(ShipEntity& s, float dt) {
   // with weak control authority the flight computer also limits the rate it will command
   Vec3 wWant(in.pitch * kTurnRate[0] * (0.45f + 0.55f * st.authority[0]), -in.yaw * kTurnRate[1] * (0.45f + 0.55f * st.authority[1]),
              -in.roll * kTurnRate[2] * (0.45f + 0.55f * st.authority[2]));
+  wWant *= design.steering;
   Vec3 I = st.inertia;
   float cap[3];
   for (int a = 0; a < 3; ++a) {
-    cap[a] = kAngAccel[a] * s.ship.baseInertia[a] * st.authority[a];
+    cap[a] = kAngAccel[a] * s.ship.baseInertia[a] * st.authority[a] * design.steering;
     torque[a] += clampf((wWant[a] - w[a]) * 10.0f * I[a], -cap[a], cap[a]);
   }
   // lopsided wings: manoeuvring loads roll the ship toward the damaged side
   float load = std::fabs(in.pitch) + 0.5f * std::fabs(in.yaw) + 0.3f * s.mainOut;
-  torque.z += st.asym * kAngAccel[2] * s.ship.baseInertia.z * 0.3f * load;
+  torque.z += st.asym * kAngAccel[2] * s.ship.baseInertia.z * design.steering * 0.3f * load;
 
   // Euler's rigid-body equations in the body frame
   Vec3 Iw = mulv(I, w);

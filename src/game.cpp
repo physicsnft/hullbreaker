@@ -33,6 +33,8 @@ std::string fmt(const char* f, ...) {
 
 constexpr float kLoadoutWidth = 560.0f, kLoadoutMargin = 40.0f, kLoadoutBorder = 20.0f;
 
+constexpr float kShipButtonX = 40, kShipButtonY = 76, kShipButtonW = 500, kShipButtonH = 28;
+
 enum State { ST_MENU, ST_HANGAR, ST_PLAY, ST_PAUSE, ST_END };
 
 class Game {
@@ -58,6 +60,7 @@ class Game {
   bool mouse[8]{}, mousePressed[8]{};
   double mx = 0, my = 0, lastMx = 0, lastMy = 0;
   float mdx = 0, mdy = 0;
+  double targetScroll = 0;
   bool firstMouse = true;
 
   // play state
@@ -73,6 +76,7 @@ class Game {
   int loadout[2] = {W_PULSE, W_RAIL};
   int slot = 0, sectorPref = -1;
   Ship hangarShip, parkedShip;
+  ShipType selectedShip = ShipType::Kestrel;
   float hangarOrbit = 0.55f, hangarElevation = 0.23f, hangarZoom = 1.0f;
   bool hangarAutoOrbit = true, hangarLeftDrag = false;
   bool windowed = true;
@@ -88,6 +92,7 @@ class Game {
     glfwSetInputMode(win, GLFW_CURSOR, captured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
     if (glfwRawMouseMotionSupported()) glfwSetInputMode(win, GLFW_RAW_MOUSE_MOTION, captured ? GLFW_TRUE : GLFW_FALSE);
     firstMouse = true;
+    targetScroll = 0;
   }
   void lobbyMusic() {
     if (songOwner != 1) {
@@ -111,16 +116,15 @@ class Game {
     hangarElevation = 0.23f;
     hangarZoom = 1.0f;
     hangarLeftDrag = false;
-    hangarShip.build(PAL_PLAYER, loadout[0], loadout[1], 1);
+    hangarShip.build(PAL_PLAYER, loadout[0], loadout[1], 1, selectedShip);
     if (parkedShip.parts.empty()) parkedShip.build(PAL_PLAYER, W_ION, W_MISSILE, 7);
     setCursor(false);
     lobbyMusic();
   }
-  void startGame() {
+  void startGame(uint32_t seed, ShipType hull, int port, int starboard) {
     world.autopilot = opt.autopilot;
     world.difficulty = difficulty;
-    uint32_t seed = newSeed();
-    world.generate(seed, opt.sector >= 0 ? opt.sector : sectorPref, loadout[0], loadout[1], true);
+    world.generate(seed, opt.sector >= 0 ? opt.sector : sectorPref, port, starboard, true, hull);
     audio.newSong(seed * 31u + 7u); // every sector gets its own piece of music
     songOwner = 2;
     lobbySeed = 0;
@@ -133,6 +137,24 @@ class Game {
     camRot = world.player().rot;
     camPos = world.player().pos + rotate(camRot, Vec3(0, 5.6f, 21));
     setCursor(true);
+  }
+
+  void launchLoadout() {
+    startGame(newSeed(), selectedShip, loadout[0], loadout[1]);
+  }
+
+  void quickLaunch() {
+    uint32_t seed = newSeed();
+    Rng rng(seed ^ 0xD3A2646Cull);
+    ShipType hull = rng.chance(0.5f) ? ShipType::Kestrel : ShipType::Freighter;
+    int port = rng.irange(0, W_COUNT - 1);
+    int starboard = rng.irange(0, W_COUNT - 1);
+    startGame(seed, hull, port, starboard);
+  }
+
+  void relaunch() {
+    const Ship& ship = world.player().ship;
+    startGame(newSeed(), ship.type, ship.weapon[0], ship.weapon[1]);
   }
 
   // ------------------------------------------------------------------ helpers
@@ -255,7 +277,7 @@ class Game {
     if (menuSel != prevSel) audio.play(SFX_UI_MOVE);
     if (act >= 0) audio.play(SFX_UI_SELECT);
     if (act == 0) enterHangar();
-    else if (act == 1) startGame();
+    else if (act == 1) quickLaunch();
     else if (act == 2 || hit(GLFW_KEY_ESCAPE)) glfwSetWindowShouldClose(win, GLFW_TRUE);
   }
 
@@ -279,6 +301,12 @@ class Game {
     if (hit(GLFW_KEY_F)) cycleDifficulty(1);
     bool launch = hit(GLFW_KEY_ENTER) || hit(GLFW_KEY_SPACE);
     bool back = hit(GLFW_KEY_ESCAPE);
+    if (hit(GLFW_KEY_C) || (mousePressed[0] && hover(kShipButtonX, kShipButtonY, kShipButtonW, kShipButtonH))) {
+      selectedShip = selectedShip == ShipType::Kestrel ? ShipType::Freighter : ShipType::Kestrel;
+      hangarShip.build(PAL_PLAYER, loadout[0], loadout[1], 1, selectedShip);
+      audio.play(SFX_UI_SELECT);
+    }
+    const ShipDesign& design = shipDesign(selectedShip);
 
     if (hangarAutoOrbit) hangarOrbit += dt * 0.09f;
     {
@@ -300,11 +328,11 @@ class Game {
     ui.rect(26, 22, 660, 112, kPanel);
     ui.rect(26, 766, 660, 108, kPanel);
     ui.text(40, 34, 5, kHud, "HANGAR");
-    ui.text(40, 84, 2, kDim, "VX-9 KESTREL STRIKE FIGHTER  -  BAY 3");
+    button(kShipButtonX, kShipButtonY, kShipButtonW, kShipButtonH, fmt("%s  [C]", design.name), false, 2.0f);
     const ShipStats& st = hangarShip.stats;
     ui.text(40, 780, 2, kDim, fmt("PARTS  %d", (int)hangarShip.parts.size()));
     ui.text(40, 802, 2, kDim, fmt("MASS   %.1f T", st.mass / 1000.0f));
-    ui.text(40, 824, 2, kDim, fmt("ACCEL  %.0f M/S2    CRUISE %.0f M/S    BOOST %.0f M/S", kMainAccel, kMaxSpeed, kBoostSpeed));
+    ui.text(40, 824, 2, kDim, fmt("ACCEL  %.0f M/S2    CRUISE %.0f M/S    BOOST %.0f M/S", kMainAccel * design.thrust, kMaxSpeed * design.speed, kBoostSpeed * design.speed));
     ui.text(40, 846, 2, kDim, "SHIELD 140    EVERY PART CAN BE SHOT OFF");
 
     float pw = kLoadoutWidth, px = ui.W - pw - kLoadoutMargin;
@@ -374,8 +402,8 @@ class Game {
     if (slot != prevSlot || sectorPref != prevSector) audio.play(SFX_UI_MOVE);
     if (rebuilt || back) audio.play(SFX_UI_SELECT);
 
-    if (rebuilt) hangarShip.build(PAL_PLAYER, loadout[0], loadout[1], 1);
-    if (launch) startGame();
+    if (rebuilt) hangarShip.build(PAL_PLAYER, loadout[0], loadout[1], 1, selectedShip);
+    if (launch) launchLoadout();
     else if (back) enterMenu();
   }
 
@@ -387,7 +415,13 @@ class Game {
       world.say(assist ? "FLIGHT ASSIST ON" : "FLIGHT ASSIST OFF - NEWTONIAN DRIFT", Vec3(0.5f, 0.9f, 1.0f), 3);
     }
     if (hit(GLFW_KEY_I)) invertY = !invertY;
-    if (hit(GLFW_KEY_TAB) || hit(GLFW_KEY_T)) world.cycleTarget(1);
+    if (hit(GLFW_KEY_TAB) || hit(GLFW_KEY_T))
+      world.cycleTarget(key(GLFW_KEY_LEFT_SHIFT) || key(GLFW_KEY_RIGHT_SHIFT) ? -1 : 1);
+    while (std::fabs(targetScroll) >= 1.0) {
+      int direction = targetScroll > 0 ? 1 : -1;
+      world.cycleTarget(direction);
+      targetScroll -= direction;
+    }
     if (hit(GLFW_KEY_R)) world.targetNearest();
     if (hit(GLFW_KEY_F1) || hit(GLFW_KEY_H)) showHelp = !showHelp;
     if (mousePressed[2] || hit(GLFW_KEY_F)) stickX = stickY = 0;
@@ -434,7 +468,8 @@ class Game {
       camPos += p.vel * dt;
       camPos = lerpv(camPos, want, 1.0f - std::exp(-dt * 9.0f));
       float sp = length(p.vel);
-      float wantFov = 62.0f + 9.0f * clampf((sp - kMaxSpeed) / (kBoostSpeed - kMaxSpeed), 0.0f, 1.0f) + (p.boosting ? 4.0f : 0.0f);
+      float speedScale = shipDesign(p.ship.type).speed;
+      float wantFov = 62.0f + 9.0f * clampf((sp / speedScale - kMaxSpeed) / (kBoostSpeed - kMaxSpeed), 0.0f, 1.0f) + (p.boosting ? 4.0f : 0.0f);
       fov = lerpf(fov, wantFov, 1.0f - std::exp(-dt * 3.0f));
       cam.rot = camRot * axisAngle(Vec3(1, 0, 0), radians(-8.0f));
       cam.pos = camPos;
@@ -493,7 +528,7 @@ class Game {
     if (pauseSel != prevSel) audio.play(SFX_UI_MOVE);
     if (act >= 0) audio.play(SFX_UI_SELECT);
     if (act == 0) { state = ST_PLAY; setCursor(true); }
-    else if (act == 1) startGame();
+    else if (act == 1) relaunch();
     else if (act == 2) enterHangar();
     else if (act == 3) enterMenu();
   }
@@ -536,7 +571,7 @@ class Game {
     if (hit(GLFW_KEY_ENTER)) act = 1;
     if (hit(GLFW_KEY_ESCAPE)) act = 2;
     if (act >= 0) audio.play(SFX_UI_SELECT);
-    if (act == 0) startGame();
+    if (act == 0) relaunch();
     else if (act == 1) enterHangar();
     else if (act == 2) enterMenu();
   }
@@ -546,10 +581,11 @@ class Game {
     static const char* lines[] = {
         "MOUSE  STEER (PITCH / YAW)      Q / E  ROLL            W / S  THRUST FORWARD / REVERSE",
         "A / D  STRAFE                   SPACE / CTRL  UP / DOWN    SHIFT  BOOST     X  BRAKE",
-        "LMB  FIRE SLOT 1    RMB  FIRE SLOT 2    TAB  NEXT TARGET    R  NEAREST TARGET",
+        "LMB  FIRE SLOT 1    RMB  FIRE SLOT 2    R  NEAREST TARGET",
+        "TAB  NEXT TARGET    SHIFT+TAB  PREVIOUS TARGET    WHEEL  CYCLE TARGETS",
         "Z  FLIGHT ASSIST ON / OFF       F  CENTRE STICK     I  INVERT PITCH     ESC  PAUSE"};
-    ui.rect(ui.W * 0.5f - 560, y - 14, 1120, 124, kPanel);
-    for (int i = 0; i < 4; ++i) ui.textC(ui.W * 0.5f, y + i * 26.0f, 2, kHud, lines[i]);
+    ui.rect(ui.W * 0.5f - 560, y - 14, 1120, 150, kPanel);
+    for (int i = 0; i < 5; ++i) ui.textC(ui.W * 0.5f, y + i * 26.0f, 2, kHud, lines[i]);
   }
 
   void drawSchematic(const Ship& ship, float x, float y) {
@@ -707,7 +743,12 @@ class Game {
     sys("ROLL CTRL", st.authority[2]);
     sys("THRUSTERS", st.rcs);
     sys("SENSORS", st.sensors);
-    ui.text(tx, ty + 2, 1.6f, kDim, fmt("MASS %.1f T   PARTS %d/%d", st.mass / 1000.0f, p.ship.aliveCount(), (int)p.ship.parts.size()));
+    std::string mass = fmt("MASS %.1f T", st.mass / 1000.0f);
+    std::string parts = fmt("PARTS %d/%d", p.ship.aliveCount(), (int)p.ship.parts.size());
+    constexpr float statusWidth = 244.0f, columnGap = 12.0f;
+    float statusSize = std::min(1.6f, (statusWidth - columnGap) / (UI::textW(mass, 1) + UI::textW(parts, 1)));
+    ui.text(tx, ty + 2, statusSize, kDim, mass);
+    ui.textR(tx + statusWidth, ty + 2, statusSize, kDim, parts);
 
     // ---- speed / flight mode
     float speed = length(p.vel);
@@ -822,7 +863,10 @@ class Game {
           bool overLoadout = fromRight >= kLoadoutMargin - kLoadoutBorder
                           && fromRight <= kLoadoutMargin + kLoadoutWidth + kLoadoutBorder
                           && top >= 20 && top <= 880;
-          g->hangarLeftDrag = !overLoadout;
+          double left = x / scale;
+          bool overShipButton = left >= kShipButtonX && left <= kShipButtonX + kShipButtonW
+                             && top >= kShipButtonY && top <= kShipButtonY + kShipButtonH;
+          g->hangarLeftDrag = !overLoadout && !overShipButton;
           if (g->hangarLeftDrag) return;
         }
       }
@@ -846,6 +890,8 @@ class Game {
       Game* g = (Game*)glfwGetWindowUserPointer(wnd);
       if (g->state == ST_HANGAR)
         g->hangarZoom = clampf(g->hangarZoom * std::exp(-0.10f * static_cast<float>(y)), 0.66f, 1.42f);
+      else if (g->state == ST_PLAY)
+        g->targetScroll = std::clamp(g->targetScroll + y, -16.0, 16.0);
     });
     glfwSetFramebufferSizeCallback(win, [](GLFWwindow* wnd, int, int) { ((Game*)glfwGetWindowUserPointer(wnd))->renderer.notifyResize(); });
     glfwSetWindowFocusCallback(win, [](GLFWwindow* wnd, int focused) {
@@ -862,11 +908,12 @@ class Game {
     std::printf("Textures: 4 surface sets at %dx%d, generated in %.1f s\n", renderer.textureSize(), renderer.textureSize(), renderer.textureSeconds());
 
     loadout[0] = opt.weapon[0]; loadout[1] = opt.weapon[1];
+    selectedShip = opt.ship;
     difficulty = opt.difficulty < 0 ? 0 : (opt.difficulty >= DIFFICULTY_COUNT ? DIFFICULTY_COUNT - 1 : opt.difficulty);
     audio.init(opt.sound);
     std::printf("Audio: %s\n", audio.hasDevice() ? "output device opened" : "no output device (silent)");
     ui.begin(&fd.ui, renderer.width(), renderer.height());
-    if (opt.start == "play") startGame();
+    if (opt.start == "play") launchLoadout();
     else if (opt.start == "hangar") { world.generate(newSeed(), -1, loadout[0], loadout[1], false); enterHangar(); }
     else enterMenu();
     if (opt.warp > 0 && state == ST_PLAY) {

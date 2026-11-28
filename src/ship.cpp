@@ -4,11 +4,23 @@
 
 const Palette PAL_PLAYER = {Vec3(0.088f, 0.124f, 0.147f), Vec3(0.071f, 0.094f, 0.114f), Vec3(0.63f, 0.23f, 0.045f),
                             Vec3(0.07f, 0.075f, 0.085f), Vec3(0.10f, 0.35f, 0.55f), Vec3(0.25f, 0.6f, 1.0f)};
+// Sable liveries share dark gunmetal. The painted plates distinguish raider groups.
 const Palette PAL_ENEMY[3] = {
-    {Vec3(0.20f, 0.20f, 0.23f), Vec3(0.12f, 0.12f, 0.14f), Vec3(0.75f, 0.06f, 0.05f), Vec3(0.04f, 0.04f, 0.05f), Vec3(0.5f, 0.12f, 0.05f), Vec3(1.0f, 0.35f, 0.12f)},
-    {Vec3(0.30f, 0.24f, 0.17f), Vec3(0.17f, 0.14f, 0.10f), Vec3(0.85f, 0.7f, 0.1f), Vec3(0.05f, 0.045f, 0.04f), Vec3(0.5f, 0.4f, 0.05f), Vec3(1.0f, 0.5f, 0.1f)},
-    {Vec3(0.17f, 0.24f, 0.20f), Vec3(0.10f, 0.14f, 0.12f), Vec3(0.6f, 0.1f, 0.6f), Vec3(0.04f, 0.05f, 0.045f), Vec3(0.4f, 0.1f, 0.45f), Vec3(0.9f, 0.3f, 1.0f)},
+    {Vec3(0.075f, 0.078f, 0.084f), Vec3(0.047f, 0.049f, 0.055f), Vec3(0.32f, 0.074f, 0.052f),
+     Vec3(0.031f, 0.032f, 0.036f), Vec3(0.24f, 0.13f, 0.105f), Vec3(1.0f, 0.35f, 0.12f)},
+    {Vec3(0.086f, 0.081f, 0.072f), Vec3(0.055f, 0.050f, 0.045f), Vec3(0.32f, 0.21f, 0.075f),
+     Vec3(0.035f, 0.032f, 0.030f), Vec3(0.22f, 0.17f, 0.083f), Vec3(1.0f, 0.5f, 0.1f)},
+    {Vec3(0.069f, 0.079f, 0.079f), Vec3(0.043f, 0.050f, 0.052f), Vec3(0.20f, 0.12f, 0.19f),
+     Vec3(0.029f, 0.034f, 0.035f), Vec3(0.15f, 0.113f, 0.166f), Vec3(0.9f, 0.3f, 1.0f)},
 };
+
+const ShipDesign& shipDesign(ShipType type) {
+  static constexpr ShipDesign kestrel{"VX-9 KESTREL STRIKE FIGHTER", "KESTREL", 1.0f, 1.0f, 1.0f};
+  static constexpr ShipDesign freighter{"CF-12 MULE ARMORED FREIGHTER", "MULE", 0.64f, 0.56f, 0.80f};
+  static constexpr ShipDesign raider{"R-7 SABLE RAIDER", "SABLE", 1.0f, 1.0f, 1.0f};
+  if (type == ShipType::Raider) return raider;
+  return type == ShipType::Freighter ? freighter : kestrel;
+}
 
 const char* sideName(int sys) { return sys == 0 ? "PORT" : "STBD"; }
 
@@ -38,6 +50,9 @@ float meshFill(int mesh) {
     case M_RING: return 0.2f;
     case M_POD: return 0.55f;
     case M_S_NOSE: return 0.23f;
+    case M_S_RAIDER_HULL: return 0.66f;
+    case M_S_RAIDER_SPAR: return 0.42f;
+    case M_S_FREIGHTER_BRIDGE: return 0.68f;
     case M_S_FWD: return 0.47f;
     case M_S_MID: case M_S_AFT: case M_S_TAIL: return 0.62f;
     case M_S_CANOPY: case M_S_SILL: case M_S_SPINE: return 0.5f;
@@ -102,9 +117,8 @@ struct Builder {
 // One weapon assembly hanging under a wing pylon. Every piece is its own part: barrels,
 // cooling rings, coils, capacitors, feeds and brackets can each be shot off, and the damage
 // model reads the survivors to decide how well (or whether) the weapon still works.
-void buildCannon(Builder& b, const Palette& pal, int sys, int weapon, int pylon) {
-  float xs = sys == 0 ? -1.0f : 1.0f;
-  Vec3 c(xs * 3.0f, -1.2f, -0.6f);
+void buildCannon(Builder& b, const Palette& pal, int sys, int weapon, int pylon, Vec3 c) {
+  if (sys == 0) c.x = -c.x;
   const Vec3 Z(0, 0, 0);
   const Vec3 wc = WEAPONS[weapon].color, steel(0.30f, 0.31f, 0.33f), copper(0.55f, 0.32f, 0.14f);
   std::string n = WEAPONS[weapon].name;
@@ -199,12 +213,177 @@ void buildCannon(Builder& b, const Palette& pal, int sys, int weapon, int pylon)
   b.s.muzzle[sys] = c + Vec3(0, 0, muzzleZ);
 }
 
+void buildFreighter(Builder& b, Palette pal, int w0, int w1) {
+  const Vec3 centerPodPaint = pal.hull2;
+  pal.hull = Vec3(0.027f, 0.028f, 0.030f);
+  pal.hull2 = Vec3(0.017f, 0.018f, 0.020f);
+  pal.dark = Vec3(0.012f, 0.013f, 0.015f);
+  using R = Role;
+  const Vec3 Z, steel(0.19f, 0.22f, 0.23f), cargoPaint(0.37f, 0.18f, 0.075f);
+  const Vec3 amber(1.0f, 0.52f, 0.12f);
+  int keel = b.add("KEEL", R::Hull, M_SQPRISM, Vec3(0, -0.70f, 0.1f), Vec3(5.65f, 1.45f, 18.7f),
+                   Z, pal.dark, 460, -1, -1, MAT_STRUCT);
+  b.s.parts[keel].critical = true;
+  const ShipMeshInfo& bridgeMesh = shipMeshInfo(M_S_FREIGHTER_BRIDGE);
+  int bridge = b.add("COCKPIT", R::Cockpit, M_S_FREIGHTER_BRIDGE, bridgeMesh.center, bridgeMesh.size,
+                     Z, pal.hull, 340, keel);
+  b.s.parts[bridge].critical = true;
+  b.add("WINDOW FRAME", R::Detail, M_RBOX, Vec3(0, 0.67f, -9.61f),
+        Vec3(4.42f, 0.56f, 0.28f), Z, pal.dark, 34, bridge);
+  b.add("BRIDGE WINDOWS", R::Glass, M_RBOX, Vec3(0, 0.68f, -9.73f),
+        Vec3(4.17f, 0.38f, 0.16f), Z, pal.glass, 95, bridge, -1, MAT_GLASS);
+  for (int i = -2; i <= 2; ++i)
+    b.add("WINDOW MULLION", R::Detail, M_RBOX, Vec3(i * 0.69f, 0.68f, -9.81f),
+          Vec3(0.058f, 0.43f, 0.09f), Z, pal.dark, 7, bridge);
+  int bumper = b.add("DOCKING BUMPER", R::Skin, M_SQPRISM, Vec3(0, -0.43f, -9.47f),
+                     Vec3(4.87f, 0.48f, 0.55f), Z, pal.hull2, 68, bridge);
+  b.pair("BOW RANGE LIGHT", R::Light, M_RBOX, Vec3(1.86f, -0.38f, -9.75f), Vec3(0.43f, 0.13f, 0.10f),
+         Z, amber, 8, bumper, bumper, MAT_EMISSIVE, 2.4f);
+  b.pair("DOCKING SHOE", R::Detail, M_SQPRISM, Vec3(2.50f, -0.42f, -9.06f),
+         Vec3(0.74f, 0.48f, 1.48f), Vec3(0, -22.0f, 0), pal.accent, 39, bumper, bumper);
+  int reactor = b.add("REACTOR CORE", R::Reactor, M_PRISM, Vec3(0, -0.56f, 3.6f),
+                      Vec3(1.35f, 1.23f, 1.65f), Z, pal.glow, 210, keel);
+  b.s.parts[reactor].internal = b.s.parts[reactor].critical = true;
+  int shield = b.add("SHIELD GENERATOR", R::ShieldGen, M_PRISM, Vec3(0, -0.57f, -2.5f),
+                     Vec3(1.05f), Z, pal.glow, 115, keel);
+  b.s.parts[shield].internal = true;
+  b.add("DOCKING RADAR", R::Sensor, M_RBOX, Vec3(0, 1.71f, -6.75f),
+        Vec3(1.42f, 0.38f, 0.87f), Z, steel, 28, bridge);
+
+  int deck = b.add("CARGO DECK", R::Hull, M_SQPRISM, Vec3(0, -0.13f, 0.1f), Vec3(6.7f, 0.73f, 11.1f),
+                   Z, pal.hull2, 260, keel);
+  for (int bay = 0; bay < 3; ++bay) {
+    float z = -3.28f + bay * 3.42f;
+    int pod = b.add("CARGO POD " + std::to_string(bay + 1), R::Hull, M_SQPRISM, Vec3(0, 1.30f, z),
+                    Vec3(5.42f, 2.28f, 3.26f), Z, bay == 1 ? centerPodPaint : cargoPaint, 125, deck, -1, MAT_CONTAINER);
+    for (int end : {-1, 1}) {
+      float rimZ = z + 1.34f * end;
+      b.add("POD CROSSMEMBER", R::Detail, M_RBOX, Vec3(0, 2.43f, rimZ),
+            Vec3(5.63f, 0.22f, 0.23f), Z, steel, 21, pod, -1, MAT_ALLOY);
+      b.pair("POD CORNER POST", R::Detail, M_RBOX, Vec3(2.66f, 1.28f, rimZ),
+             Vec3(0.24f, 2.28f, 0.24f), Z, steel, 17, pod, pod, MAT_ALLOY);
+    }
+    b.pair("CARGO LOCK", R::Detail, M_RBOX, Vec3(2.85f, 0.55f, z),
+           Vec3(0.38f, 0.55f, 0.87f), Z, pal.accent, 19, pod, pod);
+    b.add("POD ACCESS HATCH", R::Skin, M_RBOX, Vec3(-0.8f, 2.46f, z),
+          Vec3(1.52f, 0.17f, 1.26f), Z, pal.hull, 30, pod, -1, MAT_STENCIL);
+  }
+
+  int rail = b.pair("CARGO SIDE RAIL", R::Hull, M_SQPRISM, Vec3(3.35f, 0.05f, 0.2f), Vec3(1.24f, 0.94f, 12.1f),
+                    Z, pal.hull2, 160, deck, deck);
+  for (int i = 0; i < 8; ++i) {
+    float z = -4.95f + i * 1.43f;
+    b.pair("RAIL ARMOR PANEL", R::Skin, M_RBOX, Vec3(3.95f, 0.10f, z), Vec3(0.16f, 0.7f, 1.29f),
+           Z, i % 3 == 0 ? pal.accent : pal.hull, 31, rail, rail + 1);
+    b.pair("RAIL BRACE", R::Detail, M_SQPRISM, Vec3(3.06f, -0.58f, z), Vec3(1.54f, 0.39f, 0.4f),
+           Z, steel, 24, rail, rail + 1, MAT_ALLOY);
+  }
+  int retro = b.pair("DOCKING THRUSTER", R::RCS, M_MUZZLE, Vec3(3.51f, 0.26f, -5.82f),
+                     Vec3(0.85f, 0.85f, 1.1f), Z, pal.dark, 38, rail, rail + 1);
+  b.w2(retro, 1.1f, 1.4f, 1.5f);
+  int pylon = b.pair("WEAPON PYLON", R::CannonMount, M_SQPRISM, Vec3(4.12f, -0.42f, -1.1f),
+                     Vec3(0.67f, 0.86f, 2.5f), Z, pal.hull2, 90, rail, rail + 1);
+  buildCannon(b, pal, 0, w0, pylon, Vec3(4.15f, -0.90f, -0.6f));
+  buildCannon(b, pal, 1, w1, pylon + 1, Vec3(4.15f, -0.90f, -0.6f));
+
+  int engineMount = b.pair("ENGINE PYLON", R::EnginePylon, M_SQPRISM, Vec3(2.45f, 0.02f, 6.28f),
+                          Vec3(2.6f, 1.84f, 4.44f), Z, pal.hull2, 150, keel, keel);
+  int core = b.pair("ENGINE NACELLE", R::EngineCore, M_SQPRISM, Vec3(3.26f, 0.46f, 6.58f),
+                    Vec3(2.42f, 2.4f, 3.65f), Z, pal.hull, 205, engineMount, engineMount + 1);
+  const ShipMeshInfo& nozzle = shipMeshInfo(M_S_NOZZLE);
+  int exhaust = b.pair("ENGINE NOZZLE", R::EngineNozzle, M_S_NOZZLE, Vec3(3.26f, 0.46f, 8.72f), nozzle.size,
+                       Z, steel, 95, core, core + 1, MAT_DUCT);
+  b.pair("INJECTOR PLATE", R::EngineAux, M_CYL, Vec3(3.26f, 0.46f, 8.08f), Vec3(1.18f, 1.18f, 0.06f),
+         Z, pal.glow, 33, exhaust, exhaust + 1, MAT_EMISSIVE, 0.3f);
+  int jets = b.pair("AFT MANEUVERING JET", R::RCS, M_MUZZLE, Vec3(4.48f, 0.42f, 6.5f),
+                    Vec3(0.4f, 0.4f, 0.59f), Vec3(0, 90, 0), pal.dark, 42, core, core + 1);
+  b.w2(jets, 1.3f, 1.8f, 2.1f);
+  for (int i = 0; i < 9; ++i)
+    b.pair("DRIVE COOLING FIN", R::EngineAux, M_RBOX, Vec3(4.44f, 0.52f, 5.18f + 0.35f * i),
+           Vec3(0.24f, 1.37f, 0.095f), Vec3(0, 0, -8), steel, 8, core, core + 1, MAT_ALLOY);
+  b.pair("CLEARANCE LIGHT", R::Light, M_RBOX, Vec3(3.97f, 0.60f, -4.9f), Vec3(0.085f, 0.11f, 0.61f),
+         Z, amber, 7, rail, rail + 1, MAT_EMISSIVE, 2.6f);
+  b.pair("DOCKING SKID", R::Detail, M_SQPRISM, Vec3(1.35f, -1.39f, 0.5f), Vec3(0.46f, 0.26f, 6.2f),
+         Z, pal.dark, 58, keel, keel);
+}
+
+void buildRaider(Builder& b, const Palette& pal, int w0, int w1) {
+  using R = Role;
+  const Vec3 Z, steel(0.22f, 0.20f, 0.18f), armor = pal.hull * 0.78f;
+  const ShipMeshInfo& hull = shipMeshInfo(M_S_RAIDER_HULL);
+  int keel = b.add("KEEL", R::Hull, M_S_RAIDER_HULL, hull.center, hull.size, Z, armor, 320, -1);
+  b.s.parts[keel].critical = true;
+  int cockpit = b.add("COCKPIT", R::Cockpit, M_SQPRISM, Vec3(0, 0.81f, -3.16f),
+                      Vec3(1.69f, 0.95f, 2.93f), Vec3(-6, 0, 0), pal.dark, 300, keel);
+  b.s.parts[cockpit].critical = true;
+  b.add("CANOPY", R::Glass, M_RBOX, Vec3(0, 1.20f, -3.77f), Vec3(1.38f, 0.40f, 1.62f),
+        Vec3(-9, 0, 0), pal.glass, 63, cockpit, -1, MAT_GLASS);
+  b.add("CANOPY GUARD", R::Detail, M_RBOX, Vec3(0, 1.44f, -3.72f), Vec3(0.088f, 0.10f, 1.44f),
+        Vec3(-9, 0, 0), steel, 16, cockpit, -1, MAT_ALLOY);
+  int reactor = b.add("REACTOR CORE", R::Reactor, M_PRISM, Vec3(0, -0.04f, 0.84f), Vec3(1.37f, 1.36f, 1.54f),
+                      Z, pal.glow, 155, keel);
+  b.s.parts[reactor].internal = b.s.parts[reactor].critical = true;
+  int shield = b.add("SHIELD GENERATOR", R::ShieldGen, M_PRISM, Vec3(0, 0.08f, 4.24f), Vec3(1.0f, 0.8f, 1.1f),
+                     Z, pal.glow, 91, keel);
+  b.s.parts[shield].internal = true;
+  int array = b.add("TARGETING ARRAY", R::Sensor, M_RBOX, Vec3(0, 0.19f, -5.63f), Vec3(1.16f, 0.34f, 0.51f),
+        Z, pal.dark, 42, cockpit);
+  for (int i = 0; i < 3; ++i)
+    b.add("TARGETING APERTURE", R::Detail, M_SPHERE, Vec3((i - 1) * 0.30f, 0.20f, -5.89f), Vec3(0.14f),
+          Z, pal.glow, 6, array, -1, MAT_EMISSIVE, 0.8f);
+
+  const ShipMeshInfo& spar = shipMeshInfo(M_S_RAIDER_SPAR);
+  int root = b.pair("OUTRIGGER ROOT", R::Wing, M_SQPRISM, Vec3(2.28f, -0.16f, 0.16f),
+                    Vec3(2.2f, 0.88f, 4.54f), Z, pal.hull2, 150, keel, keel);
+  b.w2(root, 0.4f, 0.3f, 1.15f);
+  int fork = b.pair("FORWARD SPAR", R::Wing, M_S_RAIDER_SPAR, spar.center + Vec3(2.83f, 0, 0),
+                    spar.size, Z, armor, 106, root, root + 1);
+  b.w2(fork, 0.65f, 0.5f, 1.2f);
+  for (int i = 0; i < 5; ++i) {
+    float z = -6.8f + 1.74f * i;
+    // Keep the cap embedded in the spar while its exposed face sits outside the spar hitbox.
+    float bottom = 0.265f + 0.034f * i, top = 0.51f + 0.014f * i;
+    b.pair("SPAR CAP", R::Skin, M_RBOX, Vec3(2.83f, (bottom + top) * 0.5f, z),
+           Vec3(1.04f, top - bottom, 1.44f), Z, i <= 1 ? pal.accent * 0.68f : pal.hull2,
+           34, fork, fork + 1, i == 2 ? MAT_STENCIL : MAT_HULL);
+    b.pair("OUTRIGGER ACCESS PANEL", R::Skin, M_RBOX, Vec3(3.47f, -0.19f, z),
+           Vec3(0.18f, 0.66f, 1.42f), Z, pal.hull, 29, fork, fork + 1);
+  }
+  int retro = b.pair("TIP MANEUVERING JET", R::RCS, M_MUZZLE, Vec3(2.83f, -0.19f, -8.32f),
+                     Vec3(0.61f, 0.57f, 1.32f), Z, steel, 32, fork, fork + 1, MAT_ALLOY);
+  b.w2(retro, 1.1f, 1.35f, 1.1f);
+  int mount = b.pair("WEAPON PYLON", R::CannonMount, M_SQPRISM, Vec3(3.63f, -0.57f, -0.64f),
+                     Vec3(0.66f, 0.83f, 1.84f), Z, pal.dark, 70, root, root + 1);
+  buildCannon(b, pal, 0, w0, mount, Vec3(3.66f, -1.07f, -0.92f));
+  buildCannon(b, pal, 1, w1, mount + 1, Vec3(3.66f, -1.07f, -0.92f));
+
+  int pylon = b.pair("ENGINE PYLON", R::EnginePylon, M_SQPRISM, Vec3(2.48f, 0.04f, 4.51f),
+                     Vec3(2.14f, 0.85f, 3.7f), Z, pal.hull2, 91, keel, keel);
+  int core = b.pair("ENGINE NACELLE", R::EngineCore, M_SQPRISM, Vec3(3.47f, 0.14f, 4.67f),
+                    Vec3(2.02f, 2.11f, 4.54f), Z, armor, 165, pylon, pylon + 1);
+  const ShipMeshInfo& nozzle = shipMeshInfo(M_S_NOZZLE);
+  int exhaust = b.pair("ENGINE NOZZLE", R::EngineNozzle, M_S_NOZZLE, Vec3(3.47f, 0.14f, 7.34f), nozzle.size,
+                       Z, steel, 77, core, core + 1, MAT_DUCT);
+  b.pair("INJECTOR PLATE", R::EngineAux, M_CYL, Vec3(3.47f, 0.14f, 6.70f), Vec3(1.18f, 1.18f, 0.06f),
+         Z, pal.glow, 25, exhaust, exhaust + 1, MAT_EMISSIVE, 0.3f);
+  int jets = b.pair("DRIVE MANEUVERING JET", R::RCS, M_MUZZLE, Vec3(4.48f, 0.19f, 5.43f),
+                    Vec3(0.46f, 0.46f, 0.52f), Vec3(0, -90, 0), steel, 34, core, core + 1, MAT_ALLOY);
+  b.w2(jets, 1.4f, 1.65f, 1.9f);
+  for (int i = 0; i < 7; ++i)
+    b.pair("DRIVE RADIATOR VANE", R::EngineAux, M_RBOX, Vec3(3.45f, 1.22f, 3.32f + i * 0.39f),
+           Vec3(1.42f, 0.16f, 0.125f), Vec3(14, 0, 0), steel, 8, core, core + 1, MAT_ALLOY);
+  for (int i = 0; i < 4; ++i) {
+    float z = -0.78f + i * 1.37f;
+    b.pair("DORSAL ARMOR", R::Skin, M_RBOX, Vec3(0.81f, 1.0f - 0.026f * i, z),
+           Vec3(1.18f, 0.14f, 1.28f), Z, i == 1 ? pal.accent * 0.68f : pal.hull2, 43, keel, keel);
+  }
+  b.pair("RUNNING LIGHT", R::Light, M_RBOX, Vec3(3.02f, 0.16f, -7.87f), Vec3(0.14f, 0.08f, 0.35f),
+         Z, pal.glow, 6, fork, fork + 1, MAT_EMISSIVE, 1.8f);
+}
+
 } // namespace
 
-void Ship::build(const Palette& pal, int w0, int w1, uint32_t seed) {
-  parts.clear();
-  weapon[0] = w0; weapon[1] = w1;
-  glow = pal.glow;
+void Ship::buildKestrel(const Palette& pal, int w0, int w1, uint32_t seed) {
   Builder b(*this, seed);
   const Vec3 Z(0, 0, 0);
   using R = Role;
@@ -464,8 +643,22 @@ void Ship::build(const Palette& pal, int w0, int w1, uint32_t seed) {
            Vec3(0.17f, 0.10f, 0.44f), Z, i == 0 ? pal.accent : pal.dark, 8, jacket, jacket + 1);
 
   // ---------------------------------------------------------------- weapons
-  buildCannon(b, pal, 0, w0, pylonW);
-  buildCannon(b, pal, 1, w1, pylonW + 1);
+  buildCannon(b, pal, 0, w0, pylonW, Vec3(3.0f, -1.2f, -0.6f));
+  buildCannon(b, pal, 1, w1, pylonW + 1, Vec3(3.0f, -1.2f, -0.6f));
+}
+
+void Ship::build(const Palette& pal, int w0, int w1, uint32_t seed, ShipType hull) {
+  type = hull;
+  parts.clear();
+  weapon[0] = w0; weapon[1] = w1;
+  glow = pal.glow;
+  if (type == ShipType::Freighter) {
+    Builder b(*this, seed);
+    buildFreighter(b, pal, w0, w1);
+  } else if (type == ShipType::Raider) {
+    Builder b(*this, seed);
+    buildRaider(b, pal, w0, w1);
+  } else buildKestrel(pal, w0, w1, seed);
 
   recompute();
   baseMass = stats.mass;
