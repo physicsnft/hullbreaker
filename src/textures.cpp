@@ -209,18 +209,26 @@ void genHull(Layer& L, int S) {
       rough += 0.15f * grime;
       // chips: specks where the paint has gone, mostly around seams, hatches and fasteners
       float chipN = vnP(u * 620, v * 620, 620, 620, 55) * 0.55f + vnP(u * 210, v * 210, 210, 210, 56) * 0.45f;
-      float zone = smoothstepf(0.4f, 0.65f, fbmP(u, v, 9, 4, 57)), th = 0.83f - 0.2f * nearDetail;
+      float zone = smoothstepf(0.40f, 0.67f, fbmP(u, v, 9, 4, 57));
+      float th = 0.80f - 0.22f * nearDetail - 0.12f * zone;
       float chip = smoothstepf(th, th + 0.07f, chipN) * (0.25f + 0.75f * zone);
-      t.h -= chip * 0.00025f;
+      float corrosion = fbmP(u, v, 13, 5, 178);
+      float rust = smoothstepf(0.62f, 0.79f, corrosion + 0.13f * nearDetail + 0.09f * grime);
+      rust *= smoothstepf(0.59f, 0.80f, corrosion + 0.16f * zone);
+      t.h += rust * (chipN - 0.64f) * 0.003f - chip * 0.00045f;
+      rough = lerpf(rough, 0.89f, rust);
       t.h += (vnP(u * 1500, v * 1500, 1500, 1500, 58) - 0.5f) * 0.00005f + (fbmP(u, v, 3, 4, 59) - 0.5f) * 0.003f; // orange peel, sheet waviness
       t.r = alb * lerpf(1.0f, 1.25f, red); t.g = alb * lerpf(1.0f, 0.22f, red); t.b = alb * lerpf(1.0f, 0.14f, red);
+      t.r = lerpf(t.r, 0.99f, rust);
+      t.g = lerpf(t.g, 0.42f, rust);
+      t.b = lerpf(t.b, 0.25f, rust);
       t.rough = clampf(rough, 0.08f, 1.0f);
-      t.wear = clampf(chip, 0.0f, 1.0f);
+      t.wear = clampf(std::max(chip, rust * 0.75f), 0.0f, 1.0f);
       t.ao = clampf(ao, 0.0f, 1.0f);
       L[(size_t)py * S + px] = t;
     }
   });
-  scratches(L, S, 70, 99, M, 0.3f);
+  scratches(L, S, 185, 99, M, 0.67f);
 }
 
 // ---------------------------------------------------------------- rock

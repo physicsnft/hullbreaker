@@ -31,6 +31,8 @@ std::string fmt(const char* f, ...) {
   return buf;
 }
 
+constexpr float kLoadoutWidth = 560.0f, kLoadoutMargin = 40.0f, kLoadoutBorder = 20.0f;
+
 enum State { ST_MENU, ST_HANGAR, ST_PLAY, ST_PAUSE, ST_END };
 
 class Game {
@@ -71,7 +73,8 @@ class Game {
   int loadout[2] = {W_PULSE, W_RAIL};
   int slot = 0, sectorPref = -1;
   Ship hangarShip, parkedShip;
-  float hangarOrbit = 0.55f;
+  float hangarOrbit = 0.55f, hangarElevation = 0.23f, hangarZoom = 1.0f;
+  bool hangarAutoOrbit = true, hangarLeftDrag = false;
   bool windowed = true;
   int winX = 0, winY = 0, winW = 1600, winH = 900;
 
@@ -103,6 +106,11 @@ class Game {
   }
   void enterHangar() {
     state = ST_HANGAR;
+    hangarAutoOrbit = opt.orbit <= -100;
+    hangarOrbit = hangarAutoOrbit ? 0.55f : opt.orbit;
+    hangarElevation = 0.23f;
+    hangarZoom = 1.0f;
+    hangarLeftDrag = false;
     hangarShip.build(PAL_PLAYER, loadout[0], loadout[1], 1);
     if (parkedShip.parts.empty()) parkedShip.build(PAL_PLAYER, W_ION, W_MISSILE, 7);
     setCursor(false);
@@ -128,8 +136,16 @@ class Game {
   }
 
   // ------------------------------------------------------------------ helpers
-  float vmx() const { return (float)mx * ui.W / (float)std::max(1, renderer.width()); }
-  float vmy() const { return (float)my * ui.H / (float)std::max(1, renderer.height()); }
+  float vmx() const {
+    int w;
+    glfwGetWindowSize(win, &w, nullptr);
+    return (float)mx * ui.W / (float)std::max(1, w);
+  }
+  float vmy() const {
+    int h;
+    glfwGetWindowSize(win, nullptr, &h);
+    return (float)my * ui.H / (float)std::max(1, h);
+  }
   bool hover(float x, float y, float w, float h) const { return vmx() >= x && vmx() <= x + w && vmy() >= y && vmy() <= y + h; }
   bool key(int k) const { return keys[k]; }
   bool hit(int k) const { return pressed[k]; }
@@ -264,15 +280,15 @@ class Game {
     bool launch = hit(GLFW_KEY_ENTER) || hit(GLFW_KEY_SPACE);
     bool back = hit(GLFW_KEY_ESCAPE);
 
-    // ---- the camera circles the ship slowly; drag with the right mouse button to look around
-    if (opt.orbit > -100) hangarOrbit = opt.orbit;
-    hangarOrbit += dt * 0.09f;
-    if (mouse[1]) hangarOrbit -= mdx * 0.006f + dt * 0.09f;
+    if (hangarAutoOrbit) hangarOrbit += dt * 0.09f;
     {
       Vec3 focus(opt.focus[0], 3.1f + opt.focus[1], opt.focus[2]);
-      Vec3 eye = focus + Vec3(std::sin(hangarOrbit) * 24.0f, 3.4f + 1.5f * std::sin(uiTime * 0.13f), std::cos(hangarOrbit) * 24.0f) * opt.zoom;
+      float zoom = opt.zoom * hangarZoom;
+      float horizontal = 24.65f * std::cos(hangarElevation) * zoom;
+      Vec3 eye = focus + Vec3(std::sin(hangarOrbit) * horizontal, 24.65f * std::sin(hangarElevation) * zoom,
+                              std::cos(hangarOrbit) * horizontal);
       Quat look = lookRotation(focus - eye);
-      Vec3 shift = rotate(look, Vec3(1, 0, 0)) * 6.2f * opt.zoom; // keeps the ship left of the loadout panel
+      Vec3 shift = rotate(look, Vec3(1, 0, 0)) * 6.2f * zoom; // keeps the ship left of the loadout panel
       cam.pos = eye + shift;
       cam.rot = look;
       cam.fovY = radians(46);
@@ -291,9 +307,9 @@ class Game {
     ui.text(40, 824, 2, kDim, fmt("ACCEL  %.0f M/S2    CRUISE %.0f M/S    BOOST %.0f M/S", kMainAccel, kMaxSpeed, kBoostSpeed));
     ui.text(40, 846, 2, kDim, "SHIELD 140    EVERY PART CAN BE SHOT OFF");
 
-    float px = ui.W - 600, pw = 560;
-    ui.rect(px - 20, 20, pw + 40, 860, Color{0.02f, 0.05f, 0.08f, 0.93f});
-    ui.frame(px - 20, 20, pw + 40, 860, 2, kDim);
+    float pw = kLoadoutWidth, px = ui.W - pw - kLoadoutMargin;
+    ui.rect(px - kLoadoutBorder, 20, pw + 2 * kLoadoutBorder, 860, Color{0.02f, 0.05f, 0.08f, 0.93f});
+    ui.frame(px - kLoadoutBorder, 20, pw + 2 * kLoadoutBorder, 860, 2, kDim);
     ui.text(px, 40, 3, kHud, "WEAPON LOADOUT");
     for (int s = 0; s < 2; ++s) {
       float x = px + s * (pw * 0.5f + 5), w = pw * 0.5f - 5;
@@ -354,7 +370,7 @@ class Game {
     if (hs && mousePressed[0]) sectorPref = sectorPref + 1 >= SEC_COUNT ? -1 : sectorPref + 1;
     if (button(px, 820, pw - 150, 48, "LAUNCH  [ENTER]", true) && mousePressed[0]) launch = true;
     if (button(px + pw - 140, 820, 140, 48, "BACK", false, 2.5f) && mousePressed[0]) back = true;
-    ui.text(40, 110, 1.8f, kDim, "UP/DOWN: WEAPON   LEFT/RIGHT: SLOT   RIGHT MOUSE: LOOK AROUND");
+    ui.text(40, 110, 1.8f, kDim, "UP/DOWN: WEAPON   LEFT/RIGHT: SLOT   DRAG: ORBIT   WHEEL: ZOOM");
     if (slot != prevSlot || sectorPref != prevSector) audio.play(SFX_UI_MOVE);
     if (rebuilt || back) audio.play(SFX_UI_SELECT);
 
@@ -794,19 +810,47 @@ class Game {
       Game* g = (Game*)glfwGetWindowUserPointer(wnd);
       if (b < 0 || b >= 8) return;
       g->mouse[b] = action == GLFW_PRESS;
+      if (g->state == ST_HANGAR && b == GLFW_MOUSE_BUTTON_LEFT) {
+        g->hangarLeftDrag = false;
+        if (action == GLFW_PRESS) {
+          int w, h;
+          double x, y;
+          glfwGetWindowSize(wnd, &w, &h);
+          glfwGetCursorPos(wnd, &x, &y);
+          double scale = std::max(1, h) / 900.0;
+          double fromRight = (w - x) / scale, top = y / scale;
+          bool overLoadout = fromRight >= kLoadoutMargin - kLoadoutBorder
+                          && fromRight <= kLoadoutMargin + kLoadoutWidth + kLoadoutBorder
+                          && top >= 20 && top <= 880;
+          g->hangarLeftDrag = !overLoadout;
+          if (g->hangarLeftDrag) return;
+        }
+      }
       if (action == GLFW_PRESS) g->mousePressed[b] = true;
     });
     glfwSetCursorPosCallback(win, [](GLFWwindow* wnd, double x, double y) {
       Game* g = (Game*)glfwGetWindowUserPointer(wnd);
       if (g->firstMouse) { g->lastMx = x; g->lastMy = y; g->firstMouse = false; }
-      g->mdx += (float)(x - g->lastMx);
-      g->mdy += (float)(y - g->lastMy);
+      float dx = (float)(x - g->lastMx), dy = (float)(y - g->lastMy);
+      g->mdx += dx;
+      g->mdy += dy;
+      if (g->state == ST_HANGAR && (g->hangarLeftDrag || g->mouse[GLFW_MOUSE_BUTTON_RIGHT]) && (dx != 0 || dy != 0)) {
+        g->hangarAutoOrbit = false;
+        g->hangarOrbit = std::remainder(g->hangarOrbit - dx * 0.006f, 2.0f * PI);
+        g->hangarElevation = clampf(g->hangarElevation + dy * 0.004f, 0.09f, 0.85f);
+      }
       g->lastMx = g->mx = x;
       g->lastMy = g->my = y;
+    });
+    glfwSetScrollCallback(win, [](GLFWwindow* wnd, double, double y) {
+      Game* g = (Game*)glfwGetWindowUserPointer(wnd);
+      if (g->state == ST_HANGAR)
+        g->hangarZoom = clampf(g->hangarZoom * std::exp(-0.10f * static_cast<float>(y)), 0.66f, 1.42f);
     });
     glfwSetFramebufferSizeCallback(win, [](GLFWwindow* wnd, int, int) { ((Game*)glfwGetWindowUserPointer(wnd))->renderer.notifyResize(); });
     glfwSetWindowFocusCallback(win, [](GLFWwindow* wnd, int focused) {
       Game* g = (Game*)glfwGetWindowUserPointer(wnd);
+      if (!focused) g->hangarLeftDrag = false;
       if (!focused && g->state == ST_PLAY && !g->opt.autopilot) { g->state = ST_PAUSE; g->pauseSel = 0; g->setCursor(false); }
     });
 

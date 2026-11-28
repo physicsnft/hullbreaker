@@ -360,10 +360,10 @@ struct SMesh {
 // ---- fuselage master shape: cross-sections at control stations, interpolated smoothly
 struct Sec { float z, w, ht, hb, yc, n; };
 const Sec kFuse[] = {
-    {-10.6f, 0.02f, 0.02f, 0.02f, -0.08f, 2.0f}, {-10.0f, 0.15f, 0.13f, 0.12f, -0.08f, 2.2f}, {-9.0f, 0.31f, 0.27f, 0.23f, -0.07f, 2.4f},
-    {-7.5f, 0.53f, 0.43f, 0.37f, -0.05f, 2.6f},  {-6.0f, 0.75f, 0.58f, 0.50f, -0.02f, 2.8f},  {-5.0f, 0.89f, 0.72f, 0.58f, 0.0f, 2.8f},
-    {-4.0f, 1.00f, 0.86f, 0.66f, 0.0f, 2.7f},    {-3.0f, 1.09f, 0.92f, 0.73f, 0.0f, 2.7f},    {-2.0f, 1.17f, 0.92f, 0.79f, 0.0f, 3.0f},
-    {-1.0f, 1.25f, 0.89f, 0.83f, 0.0f, 3.3f},    {0.0f, 1.31f, 0.87f, 0.86f, 0.0f, 3.5f},     {2.0f, 1.37f, 0.85f, 0.86f, 0.0f, 3.5f},
+    {-9.6f, 0.68f, 0.19f, 0.18f, -0.08f, 3.6f}, {-9.3f, 0.91f, 0.29f, 0.28f, -0.08f, 3.7f}, {-8.7f, 1.02f, 0.38f, 0.32f, -0.07f, 3.8f},
+    {-7.5f, 1.10f, 0.48f, 0.41f, -0.05f, 3.6f},  {-6.0f, 1.16f, 0.60f, 0.50f, -0.02f, 3.4f},  {-5.0f, 1.20f, 0.72f, 0.58f, 0.0f, 3.2f},
+    {-4.0f, 1.23f, 0.86f, 0.66f, 0.0f, 2.7f},    {-3.0f, 1.26f, 0.92f, 0.73f, 0.0f, 2.7f},    {-2.0f, 1.29f, 0.92f, 0.79f, 0.0f, 3.0f},
+    {-1.0f, 1.31f, 0.89f, 0.83f, 0.0f, 3.3f},    {0.0f, 1.31f, 0.87f, 0.86f, 0.0f, 3.5f},     {2.0f, 1.37f, 0.85f, 0.86f, 0.0f, 3.5f},
     {3.5f, 1.40f, 0.83f, 0.82f, 0.02f, 3.3f},    {5.0f, 1.30f, 0.75f, 0.72f, 0.05f, 3.0f},    {6.2f, 1.00f, 0.58f, 0.54f, 0.10f, 2.6f},
     {7.2f, 0.60f, 0.36f, 0.30f, 0.14f, 2.3f},    {7.7f, 0.30f, 0.18f, 0.14f, 0.16f, 2.0f}};
 const int kFuseN = sizeof(kFuse) / sizeof(kFuse[0]);
@@ -488,26 +488,91 @@ MeshData lathe(const std::vector<Vec3>& prof, ShipMeshInfo& info, float capZ = 1
 ShipMeshInfo g_info[MESH_COUNT];
 bool g_infoReady = false;
 
+// All three structures meet at these shared cross-sections. The feet of the
+// bevels are also shared, so damage can expose a capped frame without intact gaps.
+struct WingStation { float x, front, rear, halfHeight; };
+constexpr WingStation wing[] = {
+    {1.02f, -5.2f, 4.1f, 0.26f}, {3.75f, -3.35f, 3.65f, 0.18f},
+    {6.35f, -1.5f, 3.44f, 0.115f}, {8.35f, 0.92f, 3.08f, 0.065f}};
+constexpr float wingBevel = 0.11f;
+
+Vec3 wingPoint(int section, float side, float span, float chord, float height) {
+  const WingStation &a = wing[section], &b = wing[section + 1];
+  return Vec3(side * lerpf(a.x, b.x, span),
+              -0.25f + height * lerpf(a.halfHeight, b.halfHeight, span),
+              lerpf(lerpf(a.front, b.front, span), lerpf(a.rear, b.rear, span), chord));
+}
+
+MeshData wingFrame(int section, float side, ShipMeshInfo& info) {
+  constexpr float chord[] = {0, wingBevel, 1 - wingBevel, 1, 1, 1 - wingBevel, wingBevel, 0};
+  constexpr float height[] = {0.22f, 1, 1, 0.22f, -0.22f, -1, -1, -0.22f};
+  SMesh m;
+  for (int i = 0; i < 8; ++i) {
+    int j = (i + 1) % 8;
+    uint32_t a = m.v(wingPoint(section, side, 0, chord[i], height[i]));
+    uint32_t b = m.v(wingPoint(section, side, 0, chord[j], height[j]));
+    uint32_t c = m.v(wingPoint(section, side, 1, chord[j], height[j]));
+    uint32_t d = m.v(wingPoint(section, side, 1, chord[i], height[i]));
+    m.quad(a, b, c, d, Vec3(0, height[i] + height[j], chord[i] + chord[j] - 1));
+  }
+  for (int end = 0; end < 2; ++end) {
+    uint32_t center = m.v(wingPoint(section, side, end, 0.5f, 0));
+    for (int i = 0; i < 8; ++i) {
+      int j = (i + 1) % 8;
+      uint32_t a = m.v(wingPoint(section, side, end, chord[i], height[i]));
+      uint32_t b = m.v(wingPoint(section, side, end, chord[j], height[j]));
+      m.tri(center, a, b, Vec3(end ? side : -side, 0, 0));
+    }
+  }
+  return m.finish(info);
+}
+
+MeshData wingPlate(int section, float side, float face, float s0, float s1, float c0, float c1, ShipMeshInfo& info) {
+  SMesh m;
+  float span[] = {s0, s1, s1, s0}, chord[] = {c0, c0, c1, c1};
+  for (int layer = 0; layer < 2; ++layer) {
+    for (int i = 0; i < 4; ++i) {
+      float inset = layer ? 0.045f : 0.0f;
+      Vec3 p = wingPoint(section, side, lerpf(span[i], (s0 + s1) * 0.5f, inset),
+                        lerpf(chord[i], (c0 + c1) * 0.5f, inset), face);
+      p.y += face * (layer ? 0.024f : -0.005f);
+      m.v(p);
+    }
+  }
+  m.quad(4, 5, 6, 7, Vec3(0, face, 0));
+  m.quad(0, 1, 2, 3, Vec3(0, -face, 0));
+  Vec3 center = (m.p[0] + m.p[2]) * 0.5f;
+  for (int i = 0; i < 4; ++i) {
+    int j = (i + 1) % 4;
+    uint32_t a = m.v(m.p[i]), b = m.v(m.p[j]);
+    uint32_t c = m.v(m.p[j + 4]), d = m.v(m.p[i + 4]);
+    m.quad(a, b, c, d, (m.p[a] + m.p[b]) * 0.5f - center);
+  }
+  return m.finish(info);
+}
+
+Sec spineSection(float z) {
+  Sec f = fuse(z);
+  float t = clampf((z + 2.5f) / 8.6f, 0.0f, 1.0f), ends = std::pow(std::sin(PI * clampf(t * 0.94f + 0.03f, 0.0f, 1.0f)), 0.4f);
+  Sec s{z, std::max(lerpf(0.40f, 0.20f, t) * ends, 0.02f), std::max(lerpf(0.44f, 0.14f, t) * ends, 0.02f), 0.12f, f.yc + f.ht - 0.13f, 2.6f};
+  return s;
+}
+
 void buildShipMeshes(std::vector<MeshData>& out) {
   // fuselage, cut into the sections that can be shot away separately
-  static const float cuts[6] = {-10.6f, -7.4f, -2.4f, 3.0f, 6.0f, 7.7f};
+  static const float cuts[6] = {-9.6f, -7.4f, -2.4f, 3.0f, 6.0f, 7.7f};
   for (int i = 0; i < 5; ++i) out[M_S_NOSE + i] = loftBody(fuse, cuts[i], cuts[i + 1], g_info[M_S_NOSE + i]);
   // canopy: a teardrop bubble sunk into the hull, and the coaming it sits in
   auto bubble = [](float z, float grow, float low) {
     Sec f = fuse(z);
     float t = clampf((z + 5.75f) / 3.5f, 0.0f, 1.0f), shape = std::pow(std::sin(PI * std::pow(t, 0.72f)), 0.62f);
-    Sec s{z, std::max(0.56f * shape * grow + (grow > 1 ? 0.04f : 0.0f), 0.02f), std::max(0.66f * shape * low, 0.02f), 0.12f, f.yc + f.ht - 0.14f, grow > 1 ? 3.0f : 2.15f};
+    Sec s{z, std::max(0.56f * shape * grow + (grow > 1 ? 0.04f : 0.0f), 0.02f), std::max(0.36f * shape * low, 0.02f), 0.12f, f.yc + f.ht - 0.14f, 3.3f};
     return s;
   };
   out[M_S_CANOPY] = loftBody([&](float z) { return bubble(z, 1.0f, 1.0f); }, -5.75f, -2.25f, g_info[M_S_CANOPY], 40, 0.1f);
   out[M_S_SILL] = loftBody([&](float z) { return bubble(z, 1.14f, 0.3f); }, -5.75f, -2.25f, g_info[M_S_SILL], 40, 0.1f);
   // dorsal spine fairing running aft from the canopy
-  out[M_S_SPINE] = loftBody([](float z) {
-    Sec f = fuse(z);
-    float t = clampf((z + 2.5f) / 8.6f, 0.0f, 1.0f), ends = std::pow(std::sin(PI * clampf(t * 0.94f + 0.03f, 0.0f, 1.0f)), 0.4f);
-    Sec s{z, std::max(lerpf(0.40f, 0.20f, t) * ends, 0.02f), std::max(lerpf(0.44f, 0.14f, t) * ends, 0.02f), 0.12f, f.yc + f.ht - 0.13f, 2.6f};
-    return s;
-  }, -2.5f, 6.1f, g_info[M_S_SPINE], 32, 0.2f);
+  out[M_S_SPINE] = loftBody(spineSection, -2.5f, 6.1f, g_info[M_S_SPINE], 32, 0.2f);
   // skin plates: the whole fuselage surface, cut into bands and sectors
   for (int band = 0; band < SKIN_BANDS; ++band)
     for (int sec = 0; sec < SKIN_SECTORS; ++sec) {
@@ -516,6 +581,25 @@ void buildShipMeshes(std::vector<MeshData>& out) {
       int id = M_S_ARMOR0 + band * SKIN_SECTORS + sec;
       out[id] = hullShell(-22.5f + 45.0f * sec + 0.35f, 22.5f + 45.0f * sec - 0.35f, z0 + 0.008f, z1 - 0.008f, 0.035f, g_info[id]);
     }
+  for (int side = 0; side < 2; ++side) {
+    float sign = side == 0 ? -1.0f : 1.0f;
+    int plate = M_S_WING_PLATE0 + side * WING_PLATES_PER_SIDE;
+    for (int section = 0; section < 3; ++section) {
+      int id = M_S_WING0 + section * 2 + side;
+      out[id] = wingFrame(section, sign, g_info[id]);
+      int spans = section == 2 ? 2 : 3, chords = section == 2 ? 1 : 2;
+      for (int i = 0; i < spans; ++i)
+        for (int j = 0; j < chords; ++j)
+          for (int top = 0; top < 2; ++top) {
+            float c0 = lerpf(wingBevel, 1 - wingBevel, float(j) / chords);
+            float c1 = lerpf(wingBevel, 1 - wingBevel, float(j + 1) / chords);
+            out[plate] = wingPlate(section, sign, top ? 1.0f : -1.0f,
+                                   float(i) / spans + 0.008f, float(i + 1) / spans - 0.008f,
+                                   c0 + 0.004f, c1 - 0.004f, g_info[plate]);
+            ++plate;
+          }
+    }
+  }
   // weapon and fitting shapes (unit meshes; the bounding boxes are not needed)
   ShipMeshInfo unused;
   out[M_TUBE] = lathe({Vec3(0.45f, 0.36f, 0), Vec3(-0.5f, 0.36f, 0), Vec3(-0.5f, 0.5f, 0), Vec3(0.5f, 0.5f, 0), Vec3(0.5f, 0.02f, 0)}, unused, 0.45f, 0.36f, -1.0f, 24);
@@ -526,6 +610,20 @@ void buildShipMeshes(std::vector<MeshData>& out) {
     out[M_RING] = lathe(ring, unused, 1e9f, 0, 0, 32);
   }
   out[M_POD] = lathe({Vec3(-0.5f, 0.02f, 0), Vec3(-0.44f, 0.2f, 0), Vec3(-0.34f, 0.35f, 0), Vec3(-0.18f, 0.46f, 0), Vec3(0.02f, 0.5f, 0), Vec3(0.24f, 0.48f, 0), Vec3(0.4f, 0.4f, 0), Vec3(0.5f, 0.27f, 0), Vec3(0.5f, 0.02f, 0)}, unused, 1e9f, 0, 0, 24);
+  // The shoulders taper inboard before the inlet lip to leave the bore clear.
+  out[M_S_ENGINE_SHOULDER] = loftBody([](float z) {
+    float t = (z + 3.7f) / 6.8f;
+    float rise = smoothstepf(0.0f, 0.50f, t);
+    float inletRelief = smoothstepf(0.65f, 2.04f, z);
+    return Sec{z, lerpf(lerpf(0.12f, 0.60f, rise), 0.31f, inletRelief),
+               lerpf(lerpf(0.08f, 0.59f, rise), 0.28f, inletRelief),
+               lerpf(0.28f, 0.21f, inletRelief), lerpf(-0.10f, 0.29f, rise), 4.6f};
+  }, -3.7f, 3.1f, g_info[M_S_ENGINE_SHOULDER], 32);
+  // Jacket surrounds the nacelle with flat flanks, leaving the inlet and bell exposed.
+  out[M_S_ENGINE_JACKET] = loftBody([](float z) {
+    float end = smoothstepf(3.26f, 3.58f, z) * (1.0f - smoothstepf(6.15f, 6.55f, z));
+    return Sec{z, 0.74f + 0.24f * end, 0.74f + 0.22f * end, 0.74f + 0.18f * end, 0, 4.4f};
+  }, 3.26f, 6.55f, g_info[M_S_ENGINE_JACKET], 32);
   // engine pod (built on its own axis; the part is placed at the pod's position)
   out[M_S_NACELLE] = lathe({Vec3(3.15f, 0.56f, 0), Vec3(3.15f, 0.80f, 0), Vec3(3.6f, 0.855f, 0), Vec3(4.3f, 0.88f, 0), Vec3(5.2f, 0.875f, 0), Vec3(6.0f, 0.84f, 0), Vec3(6.7f, 0.78f, 0), Vec3(6.7f, 0.5f, 0)}, g_info[M_S_NACELLE]);
   out[M_S_INTAKE] = lathe({Vec3(3.2f, 0.56f, 0), Vec3(2.7f, 0.585f, 0), Vec3(2.4f, 0.61f, 0), Vec3(2.27f, 0.635f, 0), Vec3(2.2f, 0.685f, 0), Vec3(2.25f, 0.735f, 0), Vec3(2.45f, 0.775f, 0), Vec3(2.8f, 0.795f, 0), Vec3(3.2f, 0.805f, 0)},
@@ -535,6 +633,11 @@ void buildShipMeshes(std::vector<MeshData>& out) {
 }
 
 } // namespace
+
+float shipSpineTop(float z) {
+  const Sec s = spineSection(z);
+  return s.yc + s.ht;
+}
 
 bool skinPlateExists(int band, int sector) {
   float z0 = lerpf(-9.6f, 7.4f, (float)band / SKIN_BANDS), z1 = lerpf(-9.6f, 7.4f, (float)(band + 1) / SKIN_BANDS);

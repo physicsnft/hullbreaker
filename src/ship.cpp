@@ -2,7 +2,7 @@
 #include "weapons.h"
 #include <string>
 
-const Palette PAL_PLAYER = {Vec3(0.40f, 0.43f, 0.47f), Vec3(0.25f, 0.28f, 0.33f), Vec3(0.78f, 0.28f, 0.05f),
+const Palette PAL_PLAYER = {Vec3(0.088f, 0.124f, 0.147f), Vec3(0.071f, 0.094f, 0.114f), Vec3(0.63f, 0.23f, 0.045f),
                             Vec3(0.07f, 0.075f, 0.085f), Vec3(0.10f, 0.35f, 0.55f), Vec3(0.25f, 0.6f, 1.0f)};
 const Palette PAL_ENEMY[3] = {
     {Vec3(0.20f, 0.20f, 0.23f), Vec3(0.12f, 0.12f, 0.14f), Vec3(0.75f, 0.06f, 0.05f), Vec3(0.04f, 0.04f, 0.05f), Vec3(0.5f, 0.12f, 0.05f), Vec3(1.0f, 0.35f, 0.12f)},
@@ -15,6 +15,12 @@ const char* sideName(int sys) { return sys == 0 ? "PORT" : "STBD"; }
 namespace {
 
 float meshFill(int mesh) {
+  if (mesh >= M_S_WING0 && mesh <= M_S_WING_LAST) {
+    // The wide fairings enclose increasingly sparse ribs and longerons toward the tips.
+    constexpr float wingFill[] = {0.20f, 0.115f, 0.075f};
+    return wingFill[(mesh - M_S_WING0) / 2];
+  }
+  if (mesh >= M_S_WING_PLATE0 && mesh <= M_S_WING_PLATE_LAST) return 0.24f;
   switch (mesh) {
     case M_CYL: return 0.78f;
     case M_CONE: return 0.26f;
@@ -31,10 +37,13 @@ float meshFill(int mesh) {
     case M_TUBE: case M_MUZZLE: return 0.4f;
     case M_RING: return 0.2f;
     case M_POD: return 0.55f;
-    case M_S_NOSE: return 0.3f;
-    case M_S_FWD: case M_S_MID: case M_S_AFT: case M_S_TAIL: return 0.62f;
+    case M_S_NOSE: return 0.23f;
+    case M_S_FWD: return 0.47f;
+    case M_S_MID: case M_S_AFT: case M_S_TAIL: return 0.62f;
     case M_S_CANOPY: case M_S_SILL: case M_S_SPINE: return 0.5f;
     case M_S_NACELLE: return 0.7f;
+    case M_S_ENGINE_SHOULDER: return 0.10f;
+    case M_S_ENGINE_JACKET: return 0.065f;
     case M_S_INTAKE: case M_S_NOZZLE: return 0.25f;
     default: return mesh >= M_S_ARMOR0 && mesh <= M_S_ARMOR_LAST ? 0.07f : 1.0f; // armour plates are thin shells in a big box
   }
@@ -212,7 +221,7 @@ void Ship::build(const Palette& pal, int w0, int w1, uint32_t seed) {
   parts[keel].critical = true;
   int fwd = S("FORWARD FUSELAGE", R::Hull, M_S_FWD, frame, 200, keel, -1, MAT_STRUCT);
   int nose = S("NOSE CONE", R::Hull, M_S_NOSE, pal.hull2, 90, fwd);
-  b.add("SENSOR PROBE", R::Sensor, M_CYL, Vec3(0, -0.08f, -11.2f), Vec3(0.05f, 0.05f, 1.4f), Z, pal.dark, 14, nose);
+  b.add("SENSOR PROBE", R::Sensor, M_CYL, Vec3(0, -0.08f, -9.62f), Vec3(0.20f, 0.14f, 0.14f), Z, pal.dark, 14, nose);
   int aft = S("AFT FUSELAGE", R::Hull, M_S_AFT, frame, 240, keel, -1, MAT_STRUCT);
   int tail = S("TAIL BOOM", R::Hull, M_S_TAIL, frame, 90, aft, -1, MAT_STRUCT);
   int reactor = b.add("REACTOR CORE", R::Reactor, M_SPHERE, Vec3(0, 0, 0.6f), Vec3(1.2f), Z, pal.glow, 170, keel, -1, MAT_EMISSIVE, 2.0f);
@@ -224,21 +233,29 @@ void Ship::build(const Palette& pal, int w0, int w1, uint32_t seed) {
   int tub = S("COCKPIT", R::Cockpit, M_S_SILL, pal.dark, 400, fwd);
   parts[tub].critical = true;
   int glass = S("CANOPY", R::Glass, M_S_CANOPY, pal.glass, 60, tub, -1, MAT_GLASS);
-  b.add("CANOPY BOW", R::Detail, M_RBOX, Vec3(0, 1.22f, -4.75f), Vec3(1.02f, 0.62f, 0.05f), Vec3(-12, 0, 0), pal.dark, 20, glass);
-  b.add("CANOPY BOW", R::Detail, M_RBOX, Vec3(0, 1.33f, -3.3f), Vec3(1.08f, 0.6f, 0.05f), Vec3(8, 0, 0), pal.dark, 20, glass);
+  b.add("CANOPY BOW", R::Detail, M_RBOX, Vec3(0, 0.97f, -4.75f), Vec3(1.02f, 0.23f, 0.05f), Vec3(-12, 0, 0), pal.dark, 20, glass);
+  b.add("CANOPY BOW", R::Detail, M_RBOX, Vec3(0, 0.98f, -3.3f), Vec3(0.94f, 0.18f, 0.05f), Vec3(8, 0, 0), pal.dark, 20, glass);
 
   // ---------------------------------------------------------------- dorsal
   int spine = S("DORSAL SPINE", R::Hull, M_S_SPINE, pal.hull, 110, keel);
-  b.add("COMM MAST", R::Sensor, M_FIN, Vec3(0, 1.62f, 2.4f), Vec3(0.05f, 0.75f, 0.5f), Z, pal.dark, 10, spine);
-  b.add("SENSOR DISH", R::Sensor, M_SPHERE, Vec3(0, 1.3f, 0.6f), Vec3(0.5f, 0.22f, 0.9f), Z, pal.dark, 14, spine);
-  b.add("SPINE STRIPE", R::Detail, M_RBOX, Vec3(0, 1.21f, 3.4f), Vec3(0.2f, 0.02f, 1.2f), Vec3(-2.5f, 0, 0), pal.accent, 10, spine);
+  auto mountDorsalFin = [&](const char* name, float z, Vec3 size, float hp) {
+    // Seat the entire root below the crown, including its lowest end on the taper.
+    float root = std::min(shipSpineTop(z - size.z * 0.5f), shipSpineTop(z + size.z * 0.5f));
+    b.add(name, R::Sensor, M_FIN, Vec3(0, root + size.y * 0.5f - 0.035f, z), size, Z, pal.dark, hp, spine);
+  };
+  mountDorsalFin("COMM MAST", 2.4f, Vec3(0.05f, 0.75f, 0.5f), 10);
+  b.add("SENSOR DISH", R::Sensor, M_SPHERE, Vec3(0, shipSpineTop(0.6f) + 0.07f, 0.6f),
+        Vec3(0.5f, 0.22f, 0.9f), Z, pal.dark, 14, spine);
+  float stripePitch = std::atan2(shipSpineTop(2.8f) - shipSpineTop(4.0f), 1.2f) * 180.0f / PI;
+  b.add("SPINE STRIPE", R::Detail, M_RBOX, Vec3(0, shipSpineTop(3.4f) + 0.006f, 3.4f),
+        Vec3(0.15f, 0.045f, 1.2f), Vec3(stripePitch, 0, 0), pal.accent, 10, spine);
 
   // ---------------------------------------------------------------- fittings
   b.pair("LANDING SKID", R::Detail, M_SQPRISM, Vec3(0.7f, -1.03f, 1.0f), Vec3(0.18f, 0.4f, 2.6f), Z, pal.dark, 40, keel, keel);
   b.add("VENTRAL SENSOR POD", R::Sensor, M_SPHERE, Vec3(0, -0.72f, -3.6f), Vec3(0.55f, 0.36f, 1.1f), Z, pal.dark, 25, fwd);
-  b.pair("PITOT TUBE", R::Detail, M_CYL, Vec3(0.36f, 0.08f, -8.9f), Vec3(0.03f, 0.03f, 0.9f), Z, pal.dark, 6, nose, nose);
+  b.pair("PITOT TUBE", R::Detail, M_CYL, Vec3(0.91f, 0.06f, -9.13f), Vec3(0.055f, 0.055f, 0.36f), Z, pal.dark, 6, nose, nose);
   b.pair("FORMATION LIGHT", R::Light, M_RBOX, Vec3(1.25f, 0.42f, -1.2f), Vec3(0.03f, 0.05f, 0.9f), Z, pal.glow, 6, keel, keel, MAT_EMISSIVE, 1.5f);
-  int canard = b.pair("CANARD", R::Control, M_WING_R, Vec3(1.35f, -0.12f, -5.2f), Vec3(1.5f, 0.1f, 1.15f), Z, pal.hull2, 30, fwd, fwd);
+  int canard = b.pair("CANARD", R::Control, M_WING_R, Vec3(1.22f, -0.22f, -5.08f), Vec3(0.62f, 0.15f, 1.35f), Z, pal.hull2, 30, fwd, fwd);
   b.w2(canard, 1.2f, 0.2f, 0.3f);
   int noseRcs = b.pair("NOSE RCS", R::RCS, M_CYL, Vec3(0.62f, 0.05f, -7.0f), Vec3(0.2f, 0.2f, 0.1f), Vec3(0, 78, 0), pal.dark, 30, fwd, fwd);
   b.w2(noseRcs, 1.5f, 1.5f, 0);
@@ -246,13 +263,18 @@ void Ship::build(const Palette& pal, int w0, int w1, uint32_t seed) {
   b.w2(aftRcs, 0.8f, 1.0f, 0.3f);
 
   // ---------------------------------------------------------------- wings
-  int wroot = b.pair("WING ROOT", R::Wing, M_WING_R, Vec3(2.45f, -0.25f, 1.2f), Vec3(2.6f, 0.5f, 4.8f), Z, pal.hull, 150, keel, keel);
+  auto wingPair = [&](const char* name, int section, Vec3 color, float hp, int pp, int ps) {
+    int port = S(std::string("PORT ") + name, R::Wing, M_S_WING0 + 2 * section, color, hp, pp, 0);
+    S(std::string("STBD ") + name, R::Wing, M_S_WING0 + 2 * section + 1, color, hp, ps, 1);
+    return port;
+  };
+  int wroot = wingPair("WING ROOT", 0, pal.hull2, 150, keel, keel);
   b.w2(wroot, 0.3f, 0.3f, 1.0f);
-  int wmid = b.pair("WING MID", R::Wing, M_WING_R, Vec3(5.05f, -0.25f, 2.04f), Vec3(2.6f, 0.3f, 2.16f), Z, pal.hull, 105, wroot, wroot + 1);
+  int wmid = wingPair("WING MID", 1, pal.hull2, 105, wroot, wroot + 1);
   b.w2(wmid, 0.3f, 0.3f, 1.5f);
-  int wtip = b.pair("WING TIP", R::Wing, M_WING_R, Vec3(7.35f, -0.25f, 2.415f), Vec3(2.0f, 0.18f, 0.97f), Z, pal.accent, 70, wmid, wmid + 1);
+  int wtip = wingPair("WING TIP", 2, pal.hull2, 70, wmid, wmid + 1);
   b.w2(wtip, 0.3f, 0.3f, 2.0f);
-  int winglet = b.pair("WINGLET", R::Fin, M_FIN, Vec3(8.36f, 0.42f, 2.6f), Vec3(0.07f, 1.3f, 1.1f), Vec3(0, 0, -10), pal.hull2, 35, wtip, wtip + 1);
+  int winglet = b.pair("WINGLET", R::Fin, M_FIN, Vec3(8.18f, -0.01f, 2.55f), Vec3(0.10f, 0.44f, 1.08f), Vec3(0, 0, -22), pal.hull2, 35, wtip, wtip + 1);
   b.w2(winglet, 0, 0.6f, 0.3f);
   int aileron = b.pair("AILERON", R::Control, M_RBOX, Vec3(5.05f, -0.25f, 3.2f), Vec3(2.3f, 0.05f, 0.42f), Vec3(0, 5, 0), pal.hull2, 30, wmid, wmid + 1);
   b.w2(aileron, 0, 0, 1.5f);
@@ -260,11 +282,11 @@ void Ship::build(const Palette& pal, int w0, int w1, uint32_t seed) {
   b.w2(flap, 0.6f, 0, 0.3f);
   int pod = b.pair("WINGTIP RCS POD", R::RCS, M_NACELLE, Vec3(8.33f, -0.25f, 2.1f), Vec3(0.34f, 0.34f, 1.5f), Z, pal.dark, 45, wtip, wtip + 1);
   b.w2(pod, 0, 1.0f, 2.0f);
-  int strake = b.pair("WING STRAKE", R::Wing, M_WING_R, Vec3(1.75f, -0.25f, -2.6f), Vec3(1.3f, 0.3f, 3.0f), Z, pal.hull, 50, keel, keel);
+  int strake = b.pair("WING STRAKE", R::Wing, M_WING_R, Vec3(1.50f, -0.25f, -4.68f), Vec3(1.02f, 0.29f, 1.9f), Z, pal.hull, 50, keel, keel);
   b.w2(strake, 0.3f, 0, 0.2f);
   int rail = b.pair("STORES RAIL", R::Detail, M_SQPRISM, Vec3(5.4f, -0.46f, 2.1f), Vec3(0.1f, 0.2f, 1.3f), Z, pal.dark, 16, wmid, wmid + 1);
   b.pair("ECM POD", R::Sensor, M_NACELLE, Vec3(5.4f, -0.7f, 2.0f), Vec3(0.3f, 0.3f, 1.9f), Z, pal.hull2, 22, rail, rail + 1);
-  int nav = b.pair("NAV LIGHT", R::Light, M_SPHERE, Vec3(8.47f, 1.02f, 2.92f), Vec3(0.14f), Z, Vec3(0.1f, 1.0f, 0.2f), 5, winglet, winglet + 1, MAT_EMISSIVE, 4.0f);
+  int nav = b.pair("NAV LIGHT", R::Light, M_SPHERE, Vec3(8.26f, 0.18f, 2.84f), Vec3(0.14f), Z, Vec3(0.1f, 1.0f, 0.2f), 5, winglet, winglet + 1, MAT_EMISSIVE, 4.0f);
   parts[nav].color = Vec3(1.0f, 0.08f, 0.05f); // port is red, starboard green
   int pylonW = b.pair("WEAPON PYLON", R::CannonMount, M_SQPRISM, Vec3(3.0f, -0.7f, -0.1f), Vec3(0.22f, 0.55f, 1.7f), Z, pal.dark, 70, wroot, wroot + 1);
 
@@ -278,6 +300,11 @@ void Ship::build(const Palette& pal, int w0, int w1, uint32_t seed) {
   };
   int epyl = b.pair("ENGINE PYLON", R::EnginePylon, M_SQPRISM, Vec3(1.55f, 0.55f, 4.7f), Vec3(1.2f, 0.6f, 3.2f), Z, pal.hull, 90, aft, aft);
   int nac = E("ENGINE NACELLE", R::EngineCore, M_S_NACELLE, pal.hull, 160, epyl, epyl + 1);
+  const ShipMeshInfo& shoulderMesh = shipMeshInfo(M_S_ENGINE_SHOULDER);
+  int shoulder = b.pair("PROPULSION SHOULDER", R::Skin, M_S_ENGINE_SHOULDER,
+                        shoulderMesh.center + Vec3(1.40f, 0, 0), shoulderMesh.size,
+                        Z, pal.hull2, 52, epyl, epyl + 1);
+  int jacket = E("ENGINE ARMOR JACKET", R::Skin, M_S_ENGINE_JACKET, pal.hull, 48, nac, nac + 1);
   int intake = E("ENGINE INTAKE", R::EngineAux, M_S_INTAKE, pal.hull2, 50, nac, nac + 1, MAT_DUCT);
   b.pair("INTAKE SPIKE", R::EngineAux, M_CONE, Vec3(ex, ey, 2.72f), Vec3(0.62f, 0.62f, 1.0f), Z, pal.dark, 30, intake, intake + 1);
   int noz = E("ENGINE NOZZLE", R::EngineNozzle, M_S_NOZZLE, Vec3(0.21f, 0.20f, 0.19f), 75, nac, nac + 1, MAT_DUCT);
@@ -286,10 +313,10 @@ void Ship::build(const Palette& pal, int w0, int w1, uint32_t seed) {
   b.pair("NACELLE STRAKE", R::EngineAux, M_FIN, Vec3(ex + 0.62f, ey - 0.72f, 5.3f), Vec3(0.05f, 0.34f, 2.2f), Vec3(0, 0, -140), pal.hull2, 20, nac, nac + 1);
 
   // ---------------------------------------------------------------- tail
-  int stab = b.pair("TAIL FIN", R::Fin, M_FIN, Vec3(1.0f, 1.75f, 5.5f), Vec3(0.1f, 2.3f, 2.5f), Vec3(0, 0, -22), pal.hull, 65, aft, aft);
+  int stab = b.pair("TAIL FIN", R::Fin, M_FIN, Vec3(1.05f, 0.91f, 5.55f), Vec3(0.18f, 0.66f, 2.65f), Vec3(0, 0, -32), pal.hull, 65, aft, aft);
   b.w2(stab, 1.0f, 1.5f, 0);
-  b.pair("FIN STRIPE", R::Detail, M_RBOX, Vec3(1.36f, 2.62f, 6.25f), Vec3(0.105f, 0.22f, 0.7f), Vec3(0, 0, -22), pal.accent, 8, stab, stab + 1);
-  int vfin = b.add("VENTRAL FIN", R::Fin, M_FIN, Vec3(0, -1.15f, 5.4f), Vec3(0.09f, 1.0f, 1.9f), Vec3(0, 0, 180), pal.hull2, 45, aft);
+  b.pair("FIN STRIPE", R::Detail, M_RBOX, Vec3(1.19f, 1.13f, 6.26f), Vec3(0.15f, 0.10f, 0.48f), Vec3(0, 0, -32), pal.accent, 8, stab, stab + 1);
+  int vfin = b.add("VENTRAL FIN", R::Fin, M_FIN, Vec3(0, -0.82f, 5.4f), Vec3(0.14f, 0.42f, 1.9f), Vec3(0, 0, 180), pal.hull2, 45, aft);
   b.w(vfin, 0, 1.0f, 0);
   int tailRcs = b.add("TAIL RCS CLUSTER", R::RCS, M_S_NOZZLE, Vec3(0, 0.16f, 7.72f), Vec3(0.42f, 0.42f, 0.4f), Z, Vec3(0.21f, 0.20f, 0.19f), 45, tail, -1, MAT_DUCT);
   b.w(tailRcs, 2.0f, 2.0f, 0);
@@ -308,23 +335,23 @@ void Ship::build(const Palette& pal, int w0, int w1, uint32_t seed) {
       S(std::string("SKIN PLATE ") + sectorName[sec] + " " + std::to_string(band + 1), R::Skin, mesh, col, 40, parent);
     }
   // ---- wings: skin panels above and below each section
-  struct WingSeg { int part; int spans, chords; };
-  const WingSeg segs[3] = {{wroot, 3, 2}, {wmid, 3, 2}, {wtip, 2, 1}};
-  for (int side = 0; side < 2; ++side)
-    for (const WingSeg& ws : segs) {
-      const Part seg = parts[ws.part + side];
-      float sx = side == 0 ? -1.0f : 1.0f;
-      for (int i = 0; i < ws.spans; ++i)
-        for (int k = 0; k < ws.chords; ++k)
-          for (int top = 0; top < 2; ++top) {
-            float t = (i + 0.5f) / ws.spans, uu = ws.chords == 1 ? 0.42f : 0.27f + 0.3f * k;
-            float z0 = lerpf(-0.5f, -0.05f, t), z1 = lerpf(0.5f, 0.4f, t), th = lerpf(0.5f, 0.3f, t) * 2.598f * std::sqrt(uu) * (1 - uu);
-            Vec3 at(seg.pos.x + sx * (t - 0.5f) * seg.scale.x, seg.pos.y + (top ? 1.0f : -1.0f) * (th * seg.scale.y - 0.006f), seg.pos.z + lerpf(z0, z1, uu) * seg.scale.z);
-            Vec3 size(seg.scale.x / ws.spans - 0.05f, 0.03f, (z1 - z0) * seg.scale.z * (ws.chords == 1 ? 0.5f : 0.27f));
-            b.add(std::string(sideName(side)) + " WING SKIN " + (top ? "UPPER " : "LOWER ") + std::to_string(ws.part == wroot ? i + 1 : (ws.part == wmid ? i + 4 : i + 7)) + (k ? "B" : "A"),
-                  R::Skin, M_RBOX, at, size, Z, b.rng.chance(0.25f) ? pal.hull2 : seg.color, 20, ws.part + side, side);
-          }
+  const int wingParts[] = {wroot, wmid, wtip};
+  for (int side = 0; side < 2; ++side) {
+    int plate = M_S_WING_PLATE0 + side * WING_PLATES_PER_SIDE;
+    for (int section = 0; section < 3; ++section) {
+      int count = section == 2 ? 4 : 12;
+      for (int i = 0; i < count; ++i) {
+        Vec3 color = b.rng.chance(0.25f) ? pal.hull2 : pal.hull;
+        int number = plate - M_S_WING_PLATE0 - side * WING_PLATES_PER_SIDE + 1;
+        bool stencil = section == 1 && i == 11;
+        if (section == 2 && i == 1) color = pal.accent;
+        S(std::string(sideName(side)) + " WING SKIN " + std::to_string(number),
+          R::Skin, plate, stencil ? pal.hull2 : color, 20, wingParts[section] + side, side,
+          stencil ? MAT_STENCIL : MAT_HULL);
+        ++plate;
+      }
     }
+  }
   for (int side = 0; side < 2; ++side) {
     float sx = side == 0 ? -1.0f : 1.0f;
     const char* sn = sideName(side);
@@ -332,7 +359,7 @@ void Ship::build(const Palette& pal, int w0, int w1, uint32_t seed) {
       b.add(std::string(sn) + " STATIC WICK", R::Detail, M_CYL, Vec3(sx * (4.3f + 0.75f * i), -0.25f, 3.22f - 0.05f * i), Vec3(0.02f, 0.02f, 0.4f), Z, pal.dark, 2, wmid + side, side);
     for (int i = 0; i < 3; ++i) // flap-track fairings under the wing
       b.add(std::string(sn) + " FLAP TRACK FAIRING", R::Detail, M_POD, Vec3(sx * (1.9f + 1.25f * i), -0.46f + 0.03f * i, 2.95f - 0.08f * i), Vec3(0.13f, 0.16f, 1.0f), Z, pal.hull2, 8, (i < 2 ? wroot : wmid) + side, side);
-    b.add(std::string(sn) + " WING FENCE", R::Detail, M_FIN, Vec3(sx * 3.78f, 0.02f, 1.6f), Vec3(0.03f, 0.22f, 1.5f), Z, pal.hull2, 6, wroot + side, side);
+    b.add(std::string(sn) + " WING FENCE", R::Detail, M_FIN, Vec3(sx * 3.72f, -0.02f, 1.6f), Vec3(0.05f, 0.12f, 1.5f), Z, pal.hull2, 6, wroot + side, side);
     // manoeuvring jets on the wingtip pod and around the nose
     static const float jet[3][3] = {{0, 90, 0}, {0, -90, 0}, {0, 0, 1}};
     for (int j = 0; j < 3; ++j) {
@@ -364,27 +391,27 @@ void Ship::build(const Palette& pal, int w0, int w1, uint32_t seed) {
     }
     // tail fin: rudder, tip pod, leading-edge strip
     const Part fin = parts[stab + side];
-    int rud = b.add(std::string(sn) + " RUDDER", R::Control, M_RBOX, fin.pos + rotate(fin.rot, Vec3(0, -0.1f, 1.06f)), Vec3(0.05f, 1.5f, 0.42f), Z, pal.hull2, 22, stab + side, side);
+    int rud = b.add(std::string(sn) + " RUDDER", R::Control, M_RBOX, fin.pos + rotate(fin.rot, Vec3(0, -0.13f, 1.08f)), Vec3(0.12f, 0.34f, 0.42f), Z, pal.hull2, 22, stab + side, side);
     b.orient(rud, fin.rot);
     b.w(rud, 0, 0.8f, 0);
-    int tp = b.add(std::string(sn) + " FIN TIP POD", R::Sensor, M_POD, fin.pos + rotate(fin.rot, Vec3(0, 1.17f, 0.85f)), Vec3(0.13f, 0.13f, 0.9f), Z, pal.dark, 8, stab + side, side);
+    int tp = b.add(std::string(sn) + " FIN TIP POD", R::Sensor, M_POD, fin.pos + rotate(fin.rot, Vec3(0, 0.32f, 0.85f)), Vec3(0.13f, 0.13f, 0.9f), Z, pal.dark, 8, stab + side, side);
     b.orient(tp, fin.rot);
     // fuselage sides
     for (int i = 0; i < 3; ++i) {
       static const float bz[3] = {-8.3f, -6.3f, 2.3f};
-      b.add(std::string(sn) + " SENSOR BLISTER", R::Sensor, M_SPHERE, Vec3(sx * (i == 0 ? 0.43f : (i == 1 ? 0.74f : 1.42f)), 0.12f, bz[i]), Vec3(0.12f, 0.3f, 0.5f), Z, pal.dark, 6, i < 2 ? fwd : keel, side);
+      b.add(std::string(sn) + " SENSOR BLISTER", R::Sensor, M_SPHERE, Vec3(sx * (i == 0 ? 1.05f : (i == 1 ? 1.16f : 1.42f)), 0.12f, bz[i]), Vec3(0.12f, 0.3f, 0.5f), Z, pal.dark, 6, i < 2 ? fwd : keel, side);
     }
     for (int i = 0; i < 4; ++i)
       b.add(std::string(sn) + " HEAT LOUVRE", R::Detail, M_RBOX, Vec3(sx * 1.44f, 0.3f, 3.5f + 0.34f * i), Vec3(0.05f, 0.34f, 0.2f), Vec3(0, sx * 25.0f, 0), pal.dark, 4, aft, side);
     for (int i = 0; i < 2; ++i)
       b.add(std::string(sn) + " COUNTERMEASURE DISPENSER", R::Detail, M_RBOX, Vec3(sx * 0.55f, -0.8f, 4.3f + 0.7f * i), Vec3(0.34f, 0.08f, 0.44f), Z, pal.dark, 8, aft, side);
     b.add(std::string(sn) + " CANOPY RAIL", R::Detail, M_CYL, Vec3(sx * 0.62f, 0.86f, -3.9f), Vec3(0.045f, 0.045f, 3.0f), Vec3(2.5f, 0, 0), pal.dark, 6, tub, side);
-    b.add(std::string(sn) + " STRAKE VORTEX TAB", R::Detail, M_FIN, Vec3(sx * 1.05f, 0.5f, -4.9f), Vec3(0.03f, 0.2f, 0.5f), Vec3(0, 0, sx * -55.0f), pal.hull2, 4, fwd, side);
+    b.add(std::string(sn) + " STRAKE VORTEX TAB", R::Detail, M_FIN, Vec3(sx * 1.18f, 0.48f, -4.9f), Vec3(0.03f, 0.2f, 0.5f), Vec3(0, 0, sx * -55.0f), pal.hull2, 4, fwd, side);
   }
   // ---- centreline fittings
   {
     static const float dz[3] = {-1.4f, 4.3f, 5.5f}, vz[3] = {-5.6f, -0.8f, 3.2f};
-    for (int i = 0; i < 3; ++i) b.add("DORSAL ANTENNA", R::Sensor, M_FIN, Vec3(0, i == 0 ? 1.42f : 1.22f - 0.06f * i, dz[i]), Vec3(0.035f, 0.42f, 0.4f), Z, pal.dark, 5, spine);
+    for (float z : dz) mountDorsalFin("DORSAL ANTENNA", z, Vec3(0.035f, 0.42f, 0.4f), 5);
     for (int i = 0; i < 3; ++i) b.add("VENTRAL ANTENNA", R::Sensor, M_FIN, Vec3(0, i == 0 ? -0.8f : -1.08f, vz[i]), Vec3(0.035f, 0.38f, 0.4f), Vec3(0, 0, 180), pal.dark, 5, i == 0 ? fwd : keel);
     for (int i = 0; i < 2; ++i) {
       int j = b.add(i ? "NOSE JET VENTRAL" : "NOSE JET DORSAL", R::RCS, M_S_NOZZLE, Vec3(0, i ? -0.42f : 0.3f, -8.7f), Vec3(0.14f, 0.14f, 0.14f), Z, Vec3(0.21f, 0.20f, 0.19f), 12, nose, -1, MAT_DUCT);
@@ -394,7 +421,7 @@ void Ship::build(const Palette& pal, int w0, int w1, uint32_t seed) {
     b.add("TARGETING TURRET", R::Sensor, M_SPHERE, Vec3(0, 0.6f, -6.35f), Vec3(0.26f), Z, Vec3(0.25f, 0.18f, 0.1f), 10, fwd, -1, MAT_GLASS);
     b.add("REFUELLING PROBE", R::Detail, M_CYL, Vec3(0.52f, 0.5f, -6.9f), Vec3(0.045f, 0.045f, 1.3f), Vec3(-3, -4, 0), pal.dark, 5, fwd);
     b.add("PROBE TIP", R::Detail, M_MUZZLE, Vec3(0.565f, 0.535f, -7.58f), Vec3(0.09f, 0.09f, 0.12f), Vec3(-3, -4, 0), Vec3(0.3f, 0.31f, 0.33f), 3, fwd);
-    b.add("CANOPY BOW", R::Detail, M_RBOX, Vec3(0, 1.38f, -4.0f), Vec3(1.1f, 0.62f, 0.04f), Z, pal.dark, 20, glass);
+    b.add("CANOPY BOW", R::Detail, M_RBOX, Vec3(0, 1.03f, -4.0f), Vec3(1.1f, 0.22f, 0.04f), Z, pal.dark, 20, glass);
     b.add("EJECTION SEAT RAIL", R::Detail, M_RBOX, Vec3(0, 1.0f, -2.75f), Vec3(0.3f, 0.5f, 0.12f), Vec3(14, 0, 0), pal.dark, 12, tub);
     b.add("TAIL HOOK", R::Detail, M_CYL, Vec3(0, -0.5f, 6.5f), Vec3(0.05f, 0.05f, 1.3f), Vec3(-8, 0, 0), Vec3(0.3f, 0.31f, 0.33f), 6, tail);
     b.add("LANDING LIGHT", R::Light, M_SPHERE, Vec3(0, -0.62f, -6.1f), Vec3(0.12f), Z, Vec3(1.0f, 0.95f, 0.8f), 4, fwd, -1, MAT_EMISSIVE, 2.5f);
@@ -404,6 +431,37 @@ void Ship::build(const Palette& pal, int w0, int w1, uint32_t seed) {
       for (int sdx = -1; sdx <= 1; sdx += 2) b.add("SKID STRUT", R::Detail, M_CYL, Vec3(sdx * 0.7f, -0.93f, 0.1f + 1.8f * i), Vec3(0.07f, 0.07f, 0.3f), Vec3(90, 0, 0), Vec3(0.3f, 0.31f, 0.33f), 8, keel);
     }
   }
+
+  // Exposed service modules are separate parts so hoses, clamps and the
+  // radiator slats can be shot away without taking the whole engine offline.
+  const Vec3 titanium(0.29f, 0.28f, 0.26f), oxidizedCopper(0.26f, 0.12f, 0.063f);
+  int exchanger = b.pair("HEAT EXCHANGER", R::Detail, M_SQPRISM, Vec3(3.32f, 0.21f, 4.75f),
+                         Vec3(0.40f, 0.74f, 2.46f), Z, pal.dark, 22, jacket, jacket + 1);
+  int manifold = b.pair("SERVICE MANIFOLD", R::Detail, M_SQPRISM, Vec3(1.52f, 0.82f, 0.08f),
+                        Vec3(0.55f, 0.21f, 1.50f), Z, pal.dark, 16, shoulder, shoulder + 1);
+  for (int i = 0; i < 9; ++i)
+    b.pair("RADIATOR SLAT " + std::to_string(i + 1), R::Detail, M_RBOX,
+           Vec3(3.52f, 0.23f, 3.76f + 0.24f * i), Vec3(0.17f, 0.61f, 0.075f),
+           Vec3(17, 0, 0), titanium, 4, exchanger, exchanger + 1, MAT_ALLOY);
+  for (int i = 0; i < 3; ++i) {
+    float x = 1.34f + 0.18f * i;
+    int line = b.pair("MANIFOLD LINE " + std::to_string(i + 1), R::Detail, M_CYL,
+                      Vec3(x, 0.97f, 0.16f), Vec3(0.065f, 0.065f, 1.23f), Z,
+                      i == 1 ? oxidizedCopper : titanium, 6, manifold, manifold + 1, MAT_ALLOY);
+    for (int end = -1; end <= 1; end += 2)
+      b.pair("LINE COUPLING", R::Detail, M_PRISM, Vec3(x, 0.97f, 0.16f + 0.54f * end),
+             Vec3(0.11f, 0.11f, 0.16f), Z, titanium * 0.62f, 5, line, line + 1, MAT_ALLOY);
+  }
+  int bus = b.pair("WING POWER BUS", R::Detail, M_SQPRISM, Vec3(4.63f, -0.035f, 2.62f),
+                   Vec3(1.69f, 0.15f, 0.22f), Vec3(0, 3, 0), pal.dark, 15, wmid, wmid + 1);
+  for (int i = 0; i < 5; ++i)
+    b.pair("BUS CONNECTOR " + std::to_string(i + 1), R::Detail, M_RBOX,
+           Vec3(4.02f + 0.30f * i, 0.047f, 2.62f - 0.016f * i), Vec3(0.14f, 0.09f, 0.25f),
+           Vec3(0, 3, 0), i == 1 ? pal.accent : titanium, 5, bus, bus + 1,
+           i == 1 ? MAT_HULL : MAT_ALLOY);
+  for (int i = 0; i < 2; ++i)
+    b.pair("SERVICE LATCH", R::Detail, M_RBOX, Vec3(2.69f + 0.33f * i, 1.58f, 4.75f),
+           Vec3(0.17f, 0.10f, 0.44f), Z, i == 0 ? pal.accent : pal.dark, 8, jacket, jacket + 1);
 
   // ---------------------------------------------------------------- weapons
   buildCannon(b, pal, 0, w0, pylonW);

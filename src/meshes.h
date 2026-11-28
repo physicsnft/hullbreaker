@@ -30,6 +30,9 @@ enum MeshId {
   M_RING,    // band with a rounded section (clamps, coils, cooling rings)
   M_POD,     // streamlined pod, pointed at both ends
   M_S_ARMOR0, M_S_ARMOR_LAST = M_S_ARMOR0 + 95, // fuselage skin plates: band * 8 + sector
+  M_S_ENGINE_SHOULDER, M_S_ENGINE_JACKET,
+  M_S_WING0, M_S_WING_LAST = M_S_WING0 + 5,
+  M_S_WING_PLATE0, M_S_WING_PLATE_LAST = M_S_WING_PLATE0 + 55,
   M_AST0, M_AST1, M_AST2, M_AST3, M_AST4, M_AST5,
   M_ASTLO0, M_ASTLO1, M_ASTLO2, M_ASTLO3, M_ASTLO4, M_ASTLO5,
   MESH_COUNT
@@ -48,7 +51,9 @@ enum Material {
   MAT_FIELD = 8,  // additive pass: force field across the hangar door
   MAT_CONTAINER = 9,
   MAT_STRUCT = 10, // station walls, girders, machinery
-  MAT_DUCT = 11    // inside and outside of engine intakes and nozzles; intensity = heat
+  MAT_DUCT = 11,   // inside and outside of engine intakes and nozzles; intensity = heat
+  MAT_STENCIL = 12, // painted hull plate with a service stencil
+  MAT_ALLOY = 13 // brushed bare metal on fittings
 };
 
 struct Vertex {
@@ -65,7 +70,11 @@ void buildMeshes(std::vector<MeshData>& out);
 // Where a ship-space mesh (M_S_*) sits on the ship: the centre and size of its bounding box.
 struct ShipMeshInfo { Vec3 center, size; };
 const ShipMeshInfo& shipMeshInfo(int mesh);
+float shipSpineTop(float z); // centreline height of the dorsal fairing
 
 // The fuselage skin is cut into plates: SKIN_BANDS along the length, SKIN_SECTORS around it.
 const int SKIN_BANDS = 12, SKIN_SECTORS = 8;
 bool skinPlateExists(int band, int sector);
+
+// Wing mesh order is span section, then port/starboard. Plates are grouped by side.
+constexpr int WING_PLATES_PER_SIDE = 28;

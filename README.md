@@ -50,8 +50,8 @@ headless checks of the damage and flight model.
 | F7 / F8 | Effects volume down / up |
 | M | Mute music |
 
-In the menu, Left / Right changes the difficulty; in the hangar, F does, and holding the
-right mouse button lets you look around the bay.
+In the menu, Left / Right changes the difficulty; in the hangar, F does, and dragging the ship
+view with the left or right mouse button orbits the ship. Scroll to zoom in or out.
 
 ## How it works
 

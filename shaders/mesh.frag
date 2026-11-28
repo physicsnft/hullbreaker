@@ -50,10 +50,11 @@ vec3 envColor(vec3 d, float rough) {
     if (d.y > 0.0) { // ceiling with rows of light bars
       vec2 p = d.xz / max(d.y, 0.04);
       float stripe = abs(fract(p.x * 0.5) - 0.5);
-      float bar = smoothstep(0.09 + 0.3 * rough, 0.03, stripe) * (1.0 - 0.55 * rough);
+      float width = 0.065 + 0.23 * rough;
+      float bar = (1.0 - smoothstep(width * 0.18, width, stripe)) * (0.065 / width);
       float seg = smoothstep(0.47, 0.40, abs(fract(p.y * 0.22) - 0.5));
       float fade = 1.0 / (1.0 + 0.05 * dot(p, p));
-      col = vec3(0.07, 0.08, 0.095) + vec3(1.0, 0.96, 0.9) * 2.4 * bar * seg * fade;
+      col = vec3(0.07, 0.08, 0.095) + vec3(1.0, 0.96, 0.9) * 4.0 * bar * seg * fade;
     } else { // deck
       col = vec3(0.11, 0.115, 0.125) * (0.5 + 0.8 * -d.y) + vec3(0.25, 0.14, 0.03) * 0.25 * smoothstep(0.2, 0.9, -d.y);
     }
@@ -112,6 +113,29 @@ vec3 shadeLight(vec3 N, vec3 V, vec3 Ld, vec3 radiance, vec3 diffuse, vec3 F0, f
   vec3 F = F0 + (1.0 - F0) * pow(1.0 - vdh, 5.0);
   vec3 spec = F * min(ggxD(ndh, a) * smithV(ndl, ndv, a), 40.0);
   return (diffuse + spec) * radiance * ndl;
+}
+
+// Seven-segment service number. The breaks in the strokes read as stencil bridges.
+float decalBox(vec2 p, vec2 extent, float aa) {
+  vec2 d = abs(p) - extent;
+  return 1.0 - smoothstep(-aa, aa, max(d.x, d.y));
+}
+float stencilDigit(vec2 p, int segments, float aa) {
+  float mark = 0.0;
+  for (int i = 0; i < 7; ++i) {
+    if ((segments & (1 << i)) == 0) continue;
+    vec2 center;
+    vec2 extent;
+    if (i < 3) {
+      center = vec2(0.0, float(i - 1) * 0.24);
+      extent = vec2(0.084, 0.026);
+    } else {
+      center = vec2(i < 5 ? -0.107 : 0.107, (i % 2 == 1 ? -1.0 : 1.0) * 0.12);
+      extent = vec2(0.026, 0.082);
+    }
+    mark = max(mark, decalBox(p - center, extent, aa));
+  }
+  return mark;
 }
 
 void main() {
@@ -195,26 +219,57 @@ void main() {
   else if (an.y > an.z) { tuv = lp.xz; U = vAxX; W = vAxZ; }
   else { tuv = lp.xy; U = vAxX; W = vAxY; }
   float lod = clamp(1.0 - dist / 260.0, 0.0, 1.0);
-  float fine = clamp(1.0 - dist / 55.0, 0.0, 1.0); // the finest detail fades out before it can shimmer
 
   vec3 nObj = normalize(vec3(dot(N, vAxX), dot(N, vAxY), dot(N, vAxZ)));
 
-  if (mat == 0) { // ---- hull: satin paint over metal plating
-    // Parts that share the ship's axes are textured in ship space, so panel lines run unbroken from one part to the next.
+  if (mat == 0 || mat == 12) { // painted hull, with exposed substrate at chips and scuffs
     vec3 tp = vPart.w > 0.5 ? (vLocal + vPart.xyz) / 6.0 : vLocal / 6.0 + floor(seed * 8.0) * 0.37;
     Surf s = triplanar(tp, nObj, 0.0, 1.0);
-    Surf d = triplanar(tp * 3.3 + 0.31, nObj, 0.0, 0.6); // the same map again, finer: small panels, fasteners and lettering up close
+    Surf d = triplanar(tp * 3.3 + 0.31, nObj, 0.0, 0.48);
     float lum = dot(albedo, vec3(0.333));
-    float bare = smoothstep(0.13, 0.07, lum);                 // very dark parts are bare gunmetal
-    float worn = smoothstep(0.4, 0.7, max(s.wear, d.wear * 0.8)); // paint chipped through to the metal
+    float bare = 1.0 - smoothstep(0.065, 0.13, lum);
+    // Oxidation is concentrated at rough, reddish patches in the surface map.
+    float oxide = smoothstep(0.17, 0.53, s.albedo.r - s.albedo.b)
+                * smoothstep(0.50, 0.77, s.rough);
+    float wear = max(s.wear, d.wear * 0.8);
+    float worn = smoothstep(0.19, 0.65, wear);
     float coat = (1.0 - bare) * (1.0 - worn);
-    vec3 under = mix(vec3(0.58, 0.58, 0.59), albedo * 2.4 + 0.1, bare);
-    albedo = mix(under, albedo, coat) * s.albedo * mix(vec3(1.0), d.albedo, 0.5) * mix(1.0, s.ao * d.ao, 0.55);
-    metal = mix(1.0, 0.1, coat) * vParams.w;
-    rough = mix(0.3 + 0.3 * s.rough, 0.22 + 0.62 * s.rough, coat) + (d.rough - 0.4) * 0.25;
+    if (mat == 12) {
+      vec2 p = vObj.xz;
+      float aa = max(length(fwidth(p)) * 0.54, 0.002);
+      p.y -= p.x * 0.28 * (vLocal.x + vPart.x < 0.0 ? -1.0 : 1.0);
+      p.x *= 0.84;
+      float serial = max(stencilDigit(p + vec2(0.17, 0.03), 125, aa),
+                         stencilDigit(p + vec2(-0.15, 0.03), 119, aa));
+      serial *= smoothstep(0.50, 0.85, nObj.y);
+      float band = decalBox(p - vec2(0, 0.34), vec2(0.38, 0.045), aa);
+      float stripe = fract((p.x + p.y * 0.85) * 10.0);
+      band *= smoothstep(0.20, 0.20 + aa * 10.0, stripe)
+            * (1.0 - smoothstep(0.69, 0.69 + aa * 10.0, stripe));
+      band *= smoothstep(0.50, 0.85, nObj.y);
+      float decalWear = (1.0 - worn) * (1.0 - 0.75 * oxide);
+      albedo = mix(albedo, vec3(0.84, 0.81, 0.67), serial * decalWear);
+      albedo = mix(albedo, vec3(0.75, 0.42, 0.065), band * decalWear);
+      coat = max(coat, max(serial, band) * decalWear);
+    }
+    vec3 under = mix(vec3(0.28, 0.31, 0.34), albedo * 1.45 + 0.025, bare);
+    albedo = mix(under, albedo, coat) * s.albedo * mix(vec3(1.0), d.albedo, 0.42);
+    albedo = mix(albedo, vec3(0.105, 0.035, 0.016), oxide * 0.90) * mix(1.0, s.ao * d.ao, 0.53);
+    float coatMetal = mix(0.28, 0.09, smoothstep(0.12, 0.32, lum));
+    metal = mix(0.95, coatMetal, coat) * vParams.w * (1.0 - oxide * 0.93);
+    rough = mix(0.18 + 0.30 * s.rough, 0.26 + 0.65 * s.rough, coat) + (d.rough - 0.4) * 0.22;
+    rough = mix(rough, 0.88, oxide);
     N = TO_WORLD(normalize(s.n + (d.n - nObj)));
     envOcc = s.ao * mix(1.0, d.ao, 0.6);
-    F0d = 0.05;
+    F0d = 0.052;
+  } else if (mat == 13) { // brushed alloy on exposed service hardware
+    Surf s = triplanar(vLocal * 2.7 + seed * 4.0, nObj, 0.0, 0.33);
+    float grain = noise3(vLocal * vec3(78.0, 91.0, 8.0));
+    albedo = albedo * 1.8 * s.albedo * (0.91 + grain * 0.16);
+    metal = 0.96;
+    rough = mix(0.17, 0.52, s.rough) + 0.08 * grain;
+    N = TO_WORLD(s.n);
+    envOcc = s.ao;
   } else if (mat == 11) { // ---- engine intake or nozzle: heat-stained metal outside, soot and glow inside
     float heat = vParams.w;                    // 1 for a nozzle, 0 for an intake
     float zrel = vObj.z + 0.5;                 // 0 at the front, 1 at the exit
