@@ -116,8 +116,8 @@ class Game {
     hangarElevation = 0.23f;
     hangarZoom = 1.0f;
     hangarLeftDrag = false;
-    hangarShip.build(PAL_PLAYER, loadout[0], loadout[1], 1, selectedShip);
-    if (parkedShip.parts.empty()) parkedShip.build(PAL_PLAYER, W_ION, W_MISSILE, 7);
+    hangarShip.build(PAL_PLAYER, loadout[0], loadout[1], 1, selectedShip, LandingGear::Deployed);
+    if (parkedShip.parts.empty()) parkedShip.build(PAL_PLAYER, W_ION, W_MISSILE, 7, ShipType::Kestrel, LandingGear::Deployed);
     setCursor(false);
     lobbyMusic();
   }
@@ -303,7 +303,7 @@ class Game {
     bool back = hit(GLFW_KEY_ESCAPE);
     if (hit(GLFW_KEY_C) || (mousePressed[0] && hover(kShipButtonX, kShipButtonY, kShipButtonW, kShipButtonH))) {
       selectedShip = selectedShip == ShipType::Kestrel ? ShipType::Freighter : ShipType::Kestrel;
-      hangarShip.build(PAL_PLAYER, loadout[0], loadout[1], 1, selectedShip);
+      hangarShip.build(PAL_PLAYER, loadout[0], loadout[1], 1, selectedShip, LandingGear::Deployed);
       audio.play(SFX_UI_SELECT);
     }
     const ShipDesign& design = shipDesign(selectedShip);
@@ -402,7 +402,7 @@ class Game {
     if (slot != prevSlot || sectorPref != prevSector) audio.play(SFX_UI_MOVE);
     if (rebuilt || back) audio.play(SFX_UI_SELECT);
 
-    if (rebuilt) hangarShip.build(PAL_PLAYER, loadout[0], loadout[1], 1, selectedShip);
+    if (rebuilt) hangarShip.build(PAL_PLAYER, loadout[0], loadout[1], 1, selectedShip, LandingGear::Deployed);
     if (launch) launchLoadout();
     else if (back) enterMenu();
   }
@@ -905,7 +905,9 @@ class Game {
     ro.textureSize = opt.texSize;
     if (!renderer.init(win, ro)) return 1;
     std::printf("Hullbreaker: %s, %dx%d, MSAA x%d\n", renderer.gpuName().c_str(), renderer.width(), renderer.height(), renderer.samples());
-    std::printf("Textures: 4 surface sets at %dx%d, generated in %.1f s\n", renderer.textureSize(), renderer.textureSize(), renderer.textureSeconds());
+    std::printf("Textures: hull, weapons and hangar surfaces at %dx%d, environment at %dx%d, generated in %.1f s\n",
+                renderer.textureSize(), renderer.textureSize(), renderer.environmentTextureSize(),
+                renderer.environmentTextureSize(), renderer.textureSeconds());
 
     loadout[0] = opt.weapon[0]; loadout[1] = opt.weapon[1];
     selectedShip = opt.ship;

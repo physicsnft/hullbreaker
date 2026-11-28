@@ -1,5 +1,6 @@
 #pragma once
 #include "ship.h"
+#include "textures.h"
 #include <cstdint>
 #include <string>
 
@@ -20,7 +21,7 @@ struct GameOptions {
   bool log = false;           // print match status to stdout
   int difficulty = 1;         // 0 rookie, 1 pilot, 2 veteran, 3 ace
   bool sound = true;
-  int texSize = 2048;         // surface texture resolution: 512, 1024, 2048 or 4096
+  int texSize = kDefaultShipTextureSize;
   float zoom = 1;             // testing: hangar camera distance factor
   float focus[3] = {0, 0, 0}; // testing: where the hangar camera looks, relative to the ship
   float camYaw = 0;           // testing: chase camera yaw offset in degrees

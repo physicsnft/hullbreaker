@@ -42,6 +42,8 @@ float meshFill(int mesh) {
     case M_PRISM: return 0.65f;
     case M_WING_R: case M_WING_L: case M_FIN: return 0.45f;
     case M_RBOX: return 0.97f;
+    case M_ACCESS_PANEL: return 0.8f;
+    case M_SERVICE_FRAME: return 0.36f;
     case M_SQPRISM: return 0.9f;
     case M_NOSE: return 0.4f;
     case M_NACELLE: return 0.75f;
@@ -86,7 +88,8 @@ float density(Role r) {
 struct Builder {
   Ship& s;
   Rng rng;
-  Builder(Ship& ship, uint32_t seed) : s(ship), rng(seed) {}
+  LandingGear landingGear;
+  Builder(Ship& ship, uint32_t seed, LandingGear gear = LandingGear::Stowed) : s(ship), rng(seed), landingGear(gear) {}
 
   int add(const std::string& name, Role role, int mesh, Vec3 pos, Vec3 scale, Vec3 eulerDeg, Vec3 color, float hp,
           int parent, int sys = -1, int material = MAT_HULL, float emissive = 0) {
@@ -114,6 +117,121 @@ struct Builder {
   void w2(int i, float pitch, float yaw, float roll) { w(i, pitch, yaw, roll); w(i + 1, pitch, yaw, roll); }
 };
 
+// Build the hardware in the mounting plane. A destroyed frame takes its fittings with it.
+void addServiceBay(Builder& b, int parent, const std::string& name, Vec3 center,
+                   Vec3 size, Vec3 finish, Vec3 lamp, float roll = 0.0f) {
+  using R = Role;
+  const Vec3 steel(0.18f, 0.189f, 0.20f), dark(0.018f, 0.021f, 0.025f);
+  const Quat mount = axisAngle(Vec3(0, 0, 1), radians(roll));
+  const int sys = b.s.parts[parent].sys;
+  auto piece = [&](const std::string& label, int mesh, Vec3 offset, Vec3 scale,
+                   Vec3 color, float hp, int root, int mat, Vec3 euler = Vec3(), float light = 0.0f) {
+    int index = b.add(label, R::Detail, mesh,
+                      center + rotate(mount, mulv(offset, size)), mulv(scale, size),
+                      euler, color, hp, root, sys, mat, light);
+    b.orient(index, mount * b.s.parts[index].rot);
+    return index;
+  };
+  int frame = piece(name, M_SERVICE_FRAME, Vec3(), Vec3(1), finish, 22, parent, MAT_ALLOY);
+  piece("SERVICE POCKET", M_ACCESS_PANEL, Vec3(0, -0.10f, 0), Vec3(0.64f, 0.28f, 0.67f),
+        dark, 10, frame, MAT_STRUCT);
+  for (int i = 0; i < 6; ++i)
+    piece("LOUVRE", M_RBOX, Vec3(0, 0.40f, -0.21f + 0.084f * i), Vec3(0.54f, 0.31f, 0.043f),
+          steel, 4, frame, MAT_ALLOY, Vec3(16, 0, 0));
+  for (int sx : {-1, 1})
+    for (int sz : {-1, 1})
+      piece("CAPTIVE FASTENER", M_PRISM, Vec3(sx * 0.345f, 0.49f, sz * 0.321f),
+            Vec3(0.058f, 0.038f * size.x / size.y, 0.07f * size.x / size.z),
+            dark, 3, frame, MAT_ALLOY, Vec3(-90, 0, 0));
+  piece("SERVICE LIGHT", M_RBOX, Vec3(0, 0.51f, 0.356f), Vec3(0.24f, 0.18f, 0.031f),
+        lamp, 4, frame, MAT_EMISSIVE, Vec3(), 1.15f);
+}
+
+void addAccessHatch(Builder& b, int parent, Vec3 center, Vec3 size, Vec3 finish, Vec3 lamp, Vec3 euler) {
+  using R = Role;
+  const Vec3 gasket(0.028f, 0.030f, 0.033f), steel(0.16f, 0.18f, 0.19f);
+  const int sys = b.s.parts[parent].sys;
+  int base = b.add("HATCH SEAL", R::Detail, M_ACCESS_PANEL, center, size, euler, gasket, 14, parent, sys, MAT_HULL);
+  Quat attitude = b.s.parts[base].rot;
+  auto local = [&](Vec3 offset) { return center + rotate(attitude, offset); };
+  int lid = b.add("ACCESS HATCH", R::Skin, M_ACCESS_PANEL, local(Vec3(0, size.y * 0.47f, 0)),
+                  mulv(size, Vec3(0.91f, 0.83f, 0.91f)), euler, finish, 22, base, sys, MAT_ACCESS);
+  for (int end : {-1, 1}) {
+    float z = end * size.z * 0.24f;
+    b.add("HATCH LATCH", R::Detail, M_RBOX, local(Vec3(size.x * 0.29f, size.y * 0.91f, z)),
+                      Vec3(size.x * 0.12f, 0.035f, size.z * 0.095f), euler, steel, 6, lid, sys, MAT_ALLOY);
+  }
+  b.add("INSPECTION LIGHT", R::Detail, M_RBOX, local(Vec3(-size.x * 0.22f, size.y * 0.91f, 0)),
+        Vec3(0.049f, 0.022f, size.z * 0.29f), euler, lamp, 5, lid, sys, MAT_EMISSIVE, 0.64f);
+}
+
+// The gear folds aft into its bay. Its parts retain their mass and attachment
+// tree in both configurations.
+void addLandingGear(Builder& b, const Palette& pal, int parent, const std::string& name,
+                    Vec3 pivot, Vec3 foot, float width, float depth, float bayRoll = 0.0f) {
+  using R = Role;
+  const Vec3 Z, steel(0.18f, 0.20f, 0.22f), darkSteel(0.055f, 0.061f, 0.069f);
+  auto add = [&](const char* label, int mesh, Vec3 at, Vec3 size, Vec3 color, float hp,
+                 int root, int material = MAT_ALLOY) {
+    return b.add(name + " " + label, R::Detail, mesh, at, size, Z, color, hp, root, -1, material);
+  };
+  auto strut = [&](const char* label, int mesh, Vec3 a, Vec3 end, float diameter, Vec3 color, float hp, int root) {
+    Vec3 direction = end - a;
+    int part = add(label, mesh, (a + end) * 0.5f, Vec3(diameter, diameter, length(direction)),
+                   color, hp, root);
+    b.orient(part, lookRotation(direction, Vec3(0, 0, 1)));
+    return part;
+  };
+  int mount = add("TRUNNION", M_ACCESS_PANEL, pivot + Vec3(0, 0.05f, 0), Vec3(width * 0.78f, 0.27f, 0.66f),
+                  darkSteel, 30, parent, MAT_ACCESS);
+  Vec3 axle = foot + Vec3(0, 0.22f, 0);
+  Vec3 sleeveEnd = lerpv(pivot, axle, 0.62f);
+  int sleeve = strut("OLEO CYLINDER", M_PRISM, pivot, sleeveEnd, width * 0.37f, darkSteel, 26, mount);
+  int piston = strut("SHOCK PISTON", M_CYL, lerpv(pivot, axle, 0.48f), axle,
+                     width * 0.23f, steel, 18, sleeve);
+  Vec3 axis = normalize(axle - pivot);
+  strut("WIPER COLLAR", M_RING, sleeveEnd - axis * 0.10f, sleeveEnd + axis * 0.03f,
+        width * 0.44f, steel * 0.72f, 12, sleeve);
+  Vec3 braceStart = pivot + Vec3(0, 0.06f, 0.63f);
+  add("BRACE FITTING", M_RBOX, braceStart, Vec3(width * 0.44f, 0.21f, 0.34f), pal.dark, 15, mount, MAT_HULL);
+  strut("DRAG BRACE", M_PRISM, braceStart, lerpv(pivot, axle, 0.78f), width * 0.175f, darkSteel, 16, sleeve);
+  Vec3 offset(width * 0.27f, 0, 0);
+  strut("TORQUE LINK", M_PRISM, sleeveEnd + offset, axle + offset * 0.65f,
+        width * 0.12f, steel * 0.64f, 11, piston);
+  int shoe = add("CONTACT SHOE", M_ACCESS_PANEL, foot, Vec3(width, 0.22f, depth),
+                 pal.dark, 24, piston, MAT_ACCESS);
+  add("SHOE YOKE", M_SQPRISM, foot + Vec3(0, 0.17f, 0), Vec3(width * 0.55f, 0.26f, depth * 0.70f),
+      darkSteel, 14, shoe);
+  for (float side : {-1.0f, 1.0f})
+    add("LOAD STRIP", M_RBOX, foot + Vec3(side * width * 0.30f, 0.125f, 0),
+        Vec3(width * 0.10f, 0.045f, depth * 0.72f), pal.accent, 7, shoe, MAT_HULL);
+  Vec3 pin(width * 0.33f, 0, 0);
+  strut("ANKLE PIN", M_PRISM, axle - pin, axle + pin, width * 0.16f, steel, 8, shoe);
+  bool deployed = b.landingGear == LandingGear::Deployed;
+  if (!deployed) {
+    const Quat fold = axisAngle(Vec3(1, 0, 0), -PI * 0.5f);
+    for (int i = mount; i < (int)b.s.parts.size(); ++i) {
+      Part& part = b.s.parts[i];
+      Vec3 travel = part.pos - pivot;
+      part.pos = pivot + Vec3(travel.x * 0.22f, 0.24f - travel.z * 0.14f, -travel.y * 0.68f);
+      b.orient(i, fold * part.rot);
+      part.internal = true;
+    }
+  }
+
+  Vec3 bay = pivot + Vec3(0, -0.079f, 0.47f);
+  Quat face = axisAngle(Vec3(0, 0, 1), radians(bayRoll));
+  for (float side : {-1.0f, 1.0f}) {
+    float hingeX = side * width * 0.49f;
+    Quat doorAngle = axisAngle(Vec3(0, 0, 1), deployed ? radians(side * 75.0f) : 0.0f);
+    Vec3 doorCenter = Vec3(hingeX, 0, 0) + rotate(doorAngle, Vec3(-side * width * 0.23f, 0, 0));
+    int door = add("BAY DOOR", M_ACCESS_PANEL, bay + rotate(face, doorCenter),
+                   Vec3(width * 0.46f, 0.092f, std::max(1.42f, depth * 1.06f)), pal.hull2, 14, parent, MAT_ACCESS);
+    b.orient(door, face * doorAngle);
+  }
+
+}
+
 // One weapon assembly hanging under a wing pylon. Every piece is its own part: barrels,
 // cooling rings, coils, capacitors, feeds and brackets can each be shot off, and the damage
 // model reads the survivors to decide how well (or whether) the weapon still works.
@@ -123,11 +241,20 @@ void buildCannon(Builder& b, const Palette& pal, int sys, int weapon, int pylon,
   const Vec3 wc = WEAPONS[weapon].color, steel(0.30f, 0.31f, 0.33f), copper(0.55f, 0.32f, 0.14f);
   std::string n = WEAPONS[weapon].name;
   auto P = [&](const char* name, Role role, int mesh, Vec3 at, Vec3 size, Vec3 color, float hp, int parent, Vec3 euler = Vec3(), int mat = MAT_HULL, float em = 0) {
+    if (mat == MAT_HULL) mat = MAT_WEAPON;
+    else if (mat == MAT_ALLOY) mat = MAT_WEAPON_ALLOY;
+    else if (mat == MAT_ACCESS) mat = MAT_WEAPON_ACCESS;
     return b.add(n + " " + name, role, mesh, c + at, size, euler, color, hp, parent, sys, mat, em);
+  };
+  const Vec3 gunmetal(0.071f, 0.077f, 0.086f), alloy(0.18f, 0.19f, 0.20f), ceramic(0.32f, 0.32f, 0.28f);
+  auto detail = [&](const char* name, int mesh, Vec3 at, Vec3 size, Vec3 color, int parent,
+                    Vec3 rotation = Vec3(), int material = MAT_ALLOY, float glow = 0.0f) {
+    return P(name, Role::Detail, mesh, at, size, color, 5, parent, rotation, material, glow);
   };
   auto around = [](float radius, float deg) { return Vec3(std::cos(radians(deg)) * radius, std::sin(radians(deg)) * radius, 0); };
   float muzzleZ = -3.0f;
   int body = -1;
+  float receiverHalfWidth = 0.26f;
   switch (weapon) {
     case W_PULSE: {
       body = P("HOUSING", Role::CannonBody, M_POD, Vec3(0, 0, 0.1f), Vec3(0.5f, 0.5f, 2.4f), pal.hull2, 60, pylon);
@@ -143,6 +270,17 @@ void buildCannon(Builder& b, const Palette& pal, int sys, int weapon, int pylon,
       int opt = P("SIGHT", Role::Detail, M_RBOX, Vec3(0, -0.3f, -0.85f), Vec3(0.12f, 0.1f, 0.32f), pal.dark, 8, body);
       P("SIGHT LENS", Role::Detail, M_SPHERE, Vec3(0, -0.3f, -1.02f), Vec3(0.07f), Vec3(0.2f, 0.5f, 0.9f), 3, opt, Z, MAT_GLASS);
       P("POWER CONDUIT", Role::Detail, M_CYL, Vec3(0.13f, 0.27f, 0.0f), Vec3(0.05f, 0.05f, 1.3f), pal.dark, 5, body);
+      receiverHalfWidth = 0.397f;
+      // The optical path is visible between the two split heat shields.
+      for (float side : {-1.0f, 1.0f}) {
+        int shield = detail("OPTIC SHIELD", M_ACCESS_PANEL, Vec3(side * 0.154f, 0, -2.51f),
+                            Vec3(0.22f, 0.094f, 1.52f), gunmetal, bar, Vec3(0, 0, -side * 90), MAT_ACCESS);
+        for (int i = 0; i < 5; ++i)
+          detail("HEAT SINK VANE", M_RBOX, Vec3(side * 0.202f, 0, -2.99f + i * 0.24f),
+                 Vec3(0.066f, 0.27f, 0.057f), alloy, shield);
+        detail("OPTICAL COLLIMATOR", M_ACCESS_PANEL, Vec3(side * 0.165f, 0, -3.62f),
+               Vec3(0.18f, 0.11f, 0.37f), ceramic, bar, Vec3(0, 0, -side * 90), MAT_ACCESS);
+      }
       muzzleZ = -3.9f;
     } break;
     case W_GATLING: {
@@ -150,28 +288,63 @@ void buildCannon(Builder& b, const Palette& pal, int sys, int weapon, int pylon,
       for (int i = 0; i < 6; ++i) P("BARREL", Role::CannonBarrel, M_TUBE, around(0.125f, 60.0f * i) + Vec3(0, 0, -2.15f), Vec3(0.075f, 0.075f, 2.8f), pal.dark, 15, body);
       for (int i = 0; i < 3; ++i) P("BARREL CLAMP", Role::CannonAux, M_RING, Vec3(0, 0, -1.15f - 0.95f * i), Vec3(0.4f, 0.4f, 0.08f), steel, 10, body);
       P("FLASH HIDER", Role::CannonAux, M_MUZZLE, Vec3(0, 0, -3.62f), Vec3(0.46f, 0.46f, 0.3f), pal.dark, 14, body);
+      receiverHalfWidth = 0.29f;
       int drum = P("AMMO DRUM", Role::CannonAux, M_CYL, Vec3(0, -0.36f, 0.55f), Vec3(0.56f, 0.56f, 0.6f), pal.hull, 26, body, Vec3(0, 90, 0));
       for (int s = -1; s <= 1; s += 2) P("DRUM CAP", Role::Detail, M_RING, Vec3(s * 0.31f, -0.36f, 0.55f), Vec3(0.6f, 0.6f, 0.05f), steel, 5, drum, Vec3(0, 90, 0));
       P("FEED CHUTE", Role::CannonAux, M_RBOX, Vec3(0, -0.2f, 0.05f), Vec3(0.14f, 0.3f, 0.26f), pal.dark, 10, body, Vec3(-25, 0, 0));
       P("DRIVE MOTOR", Role::CannonAux, M_CYL, Vec3(0, 0, 1.28f), Vec3(0.3f, 0.3f, 0.36f), pal.dark, 14, body);
       P("EJECTION PORT", Role::Detail, M_RBOX, Vec3(0.27f, 0.0f, -0.2f), Vec3(0.06f, 0.14f, 0.3f), pal.dark, 5, body);
+      for (float side : {-1.0f, 1.0f}) {
+        int hub = detail("DRUM AXLE HUB", M_PRISM, Vec3(side * 0.321f, -0.36f, 0.55f),
+                         Vec3(0.21f, 0.21f, 0.095f), gunmetal, drum, Vec3(0, 90, 0));
+        for (int i = 0; i < 6; ++i) {
+          float a = radians(i * 60.0f);
+          detail("DRUM CAP BOLT", M_PRISM,
+                 Vec3(side * 0.313f, -0.36f + 0.209f * std::cos(a), 0.55f + 0.209f * std::sin(a)),
+                 Vec3(0.065f, 0.065f, 0.039f), alloy, drum, Vec3(0, 90, 0));
+        }
+        detail("DRUM INDEX MARK", M_RBOX, Vec3(side * 0.371f, -0.36f, 0.55f),
+               Vec3(0.022f, 0.043f, 0.078f), pal.accent, hub, Z, MAT_HULL);
+      }
+      for (int i = 0; i < 8; ++i) {
+        float a = i * 45.0f;
+        detail("DRUM REINFORCEMENT", M_RBOX, Vec3(0, -0.36f, 0.55f) +
+               Vec3(0, 0.275f * std::cos(radians(a)), 0.275f * std::sin(radians(a))),
+               Vec3(0.61f, 0.053f, 0.060f), alloy, drum, Vec3(a, 0, 0));
+      }
+      for (int i = 0; i < 3; ++i) {
+        float z = -1.15f - 0.95f * i;
+        for (float side : {-1.0f, 1.0f})
+          detail("ROTOR BEARING BLOCK", M_ACCESS_PANEL, Vec3(side * 0.174f, 0, z),
+                 Vec3(0.18f, 0.083f, 0.16f), gunmetal, body, Vec3(0, 0, -side * 90), MAT_ACCESS);
+      }
       muzzleZ = -3.8f;
     } break;
     case W_ION: {
       body = P("HOUSING", Role::CannonBody, M_POD, Vec3(0, 0, 0.15f), Vec3(0.54f, 0.54f, 2.1f), pal.hull2, 60, pylon);
       int bar = P("EMITTER", Role::CannonBarrel, M_PRISM, Vec3(0, 0, -2.0f), Vec3(0.24f, 0.24f, 2.4f), pal.dark, 40, body);
-      for (int i = 0; i < 5; ++i) P("FOCUS RING", Role::CannonAux, M_RING, Vec3(0, 0, -1.2f - 0.44f * i), Vec3(0.46f, 0.46f, 0.07f), wc, 7, bar, Z, MAT_EMISSIVE, 1.8f);
+      for (int i = 0; i < 5; ++i) P("FOCUS RING", Role::CannonAux, M_RING, Vec3(0, 0, -1.2f - 0.44f * i), Vec3(0.46f, 0.46f, 0.07f), wc * 0.62f, 7, bar, Z, MAT_EMISSIVE, 1.0f);
       for (int i = 0; i < 4; ++i) P("ELECTRODE", Role::CannonAux, M_RBOX, around(0.27f, 45.0f + 90.0f * i) + Vec3(0, 0, -2.05f), Vec3(0.04f, 0.04f, 2.1f), steel, 8, body, Vec3(0, 0, 45.0f + 90.0f * i));
       P("EMITTER TIP", Role::CannonAux, M_SPHERE, Vec3(0, 0, -3.22f), Vec3(0.16f), wc, 6, bar, Z, MAT_EMISSIVE, 3.0f);
       int cell = P("POWER CELL", Role::CannonAux, M_POD, Vec3(0, -0.36f, 0.35f), Vec3(0.3f, 0.3f, 1.2f), steel, 20, body);
       for (int k = 0; k < 2; ++k) P("CELL BAND", Role::Detail, M_RING, Vec3(0, -0.36f, 0.1f + 0.5f * k), Vec3(0.34f, 0.34f, 0.05f), wc, 4, cell, Z, MAT_EMISSIVE, 1.0f);
       for (int s = -1; s <= 1; s += 2) P("COOLANT LINE", Role::Detail, M_CYL, Vec3(s * 0.2f, -0.24f, -0.5f), Vec3(0.045f, 0.045f, 1.5f), copper, 4, body);
+      receiverHalfWidth = 0.275f;
+      for (float side : {-1.0f, 1.0f}) {
+        int jacket = detail("INSULATOR RAIL", M_ACCESS_PANEL, Vec3(side * 0.267f, 0, -2.08f),
+                            Vec3(0.24f, 0.086f, 2.02f), gunmetal, bar, Vec3(0, 0, -side * 90), MAT_ACCESS);
+        for (int i = 0; i < 4; ++i)
+          detail("DIELECTRIC BLOCK", M_RBOX, Vec3(side * 0.314f, 0, -2.82f + i * 0.47f),
+                 Vec3(0.062f, 0.176f, 0.14f), ceramic, jacket, Z, MAT_ACCESS);
+        detail("CHARGE STRIP", M_RBOX, Vec3(side * 0.31f, -0.085f, -2.08f),
+               Vec3(0.020f, 0.023f, 1.65f), wc * 0.75f, jacket, Z, MAT_EMISSIVE, 0.64f);
+      }
       muzzleZ = -3.35f;
     } break;
     case W_RAIL: {
       body = P("BREECH", Role::CannonBody, M_SQPRISM, Vec3(0, 0, 0.25f), Vec3(0.46f, 0.6f, 2.6f), pal.hull2, 80, pylon);
-      P("UPPER RAIL", Role::CannonBarrel, M_RBOX, Vec3(0, 0.19f, -3.3f), Vec3(0.1f, 0.1f, 4.5f), pal.dark, 40, body);
-      P("LOWER RAIL", Role::CannonBarrel, M_RBOX, Vec3(0, -0.19f, -3.3f), Vec3(0.1f, 0.1f, 4.5f), pal.dark, 40, body);
+      int upper = P("UPPER RAIL", Role::CannonBarrel, M_RBOX, Vec3(0, 0.19f, -3.3f), Vec3(0.1f, 0.1f, 4.5f), pal.dark, 40, body);
+      int lower = P("LOWER RAIL", Role::CannonBarrel, M_RBOX, Vec3(0, -0.19f, -3.3f), Vec3(0.1f, 0.1f, 4.5f), pal.dark, 40, body);
       for (int i = 0; i < 9; ++i) P("RAIL BRACE", Role::CannonAux, M_RBOX, Vec3(0, 0, -1.35f - 0.47f * i), Vec3(0.2f, 0.56f, 0.06f), steel, 6, body);
       for (int s = -1; s <= 1; s += 2)
         for (int k = 0; k < 3; ++k) {
@@ -180,16 +353,45 @@ void buildCannon(Builder& b, const Palette& pal, int sys, int weapon, int pylon,
         }
       P("MUZZLE SHROUD", Role::CannonAux, M_RBOX, Vec3(0, 0, -5.5f), Vec3(0.22f, 0.62f, 0.22f), pal.dark, 14, body);
       P("RECOIL DAMPER", Role::Detail, M_CYL, Vec3(0, -0.38f, 0.2f), Vec3(0.12f, 0.12f, 1.4f), steel, 8, body);
+      receiverHalfWidth = 0.43f;
+      for (int rail : {upper, lower}) {
+        float y = rail == upper ? 0.248f : -0.248f;
+        for (int i = 0; i < 5; ++i) {
+          float z = -1.64f - i * 0.855f;
+          detail("RAIL HEAT SHOE", M_ACCESS_PANEL, Vec3(0, y, z), Vec3(0.25f, 0.076f, 0.75f),
+                 i == 4 ? alloy : gunmetal, rail, Vec3(0, 0, y > 0 ? 0 : 180), MAT_ACCESS);
+          for (float side : {-1.0f, 1.0f})
+            detail("RAIL RETAINER", M_PRISM, Vec3(side * 0.12f, y, z + 0.21f),
+                   Vec3(0.10f, 0.10f, 0.048f), alloy, rail, Vec3(0, 90, 0));
+        }
+      }
       muzzleZ = -5.75f;
     } break;
     case W_PLASMA: {
       body = P("HOUSING", Role::CannonBody, M_POD, Vec3(0, 0, 0.3f), Vec3(0.8f, 0.8f, 2.2f), pal.hull2, 85, pylon);
-      P("CHAMBER", Role::CannonAux, M_SPHERE, Vec3(0, -0.3f, 0.3f), Vec3(0.56f), wc, 26, body, Z, MAT_EMISSIVE, 2.0f);
+      int chamber = P("CHAMBER", Role::CannonAux, M_SPHERE, Vec3(0, -0.3f, 0.3f), Vec3(0.56f),
+                      wc * 0.55f, 26, body, Z, MAT_EMISSIVE, 0.8f);
+      for (float z : {0.16f, 0.44f})
+        detail("CHAMBER COLLAR", M_RING, Vec3(0, -0.30f, z), Vec3(0.54f, 0.54f, 0.089f),
+               gunmetal, chamber);
+      for (float a : {-155.0f, -90.0f, -25.0f})
+        detail("CHAMBER GUARD", M_RBOX, around(0.271f, a) + Vec3(0, -0.30f, 0.30f),
+               Vec3(0.060f, 0.058f, 0.38f), alloy, chamber, Vec3(0, 0, a));
       int bar = P("BARREL", Role::CannonBarrel, M_TUBE, Vec3(0, 0, -1.7f), Vec3(0.46f, 0.46f, 1.8f), pal.dark, 50, body);
       P("MUZZLE", Role::CannonAux, M_MUZZLE, Vec3(0, 0, -2.72f), Vec3(0.62f, 0.62f, 0.4f), pal.dark, 14, bar);
       for (int i = 0; i < 5; ++i) P("COIL", Role::CannonAux, M_RING, Vec3(0, 0, -1.05f - 0.33f * i), Vec3(0.66f, 0.66f, 0.13f), copper, 9, bar);
       for (int i = 0; i < 3; ++i) P("INJECTOR", Role::Detail, M_CYL, around(0.36f, 90.0f + 120.0f * i) + Vec3(0, 0, -0.55f), Vec3(0.07f, 0.07f, 1.1f), steel, 5, body);
       for (int i = 0; i < 6; ++i) P("RADIATOR FIN", Role::CannonAux, M_RBOX, around(0.47f, 30.0f + 60.0f * i) + Vec3(0, 0, 0.75f), Vec3(0.26f, 0.03f, 0.9f), pal.dark, 5, body, Vec3(0, 0, 30.0f + 60.0f * i));
+      receiverHalfWidth = 0.39f;
+      for (int i = 0; i < 4; ++i) {
+        float a = 45.0f + i * 90.0f;
+        Vec3 roll(0, 0, a - 90.0f);
+        int casing = detail("COIL GUARD", M_ACCESS_PANEL, around(0.339f, a) + Vec3(0, 0, -1.73f),
+                            Vec3(0.19f, 0.10f, 1.66f), gunmetal, bar, roll, MAT_ACCESS);
+        for (float z : {-2.25f, -1.72f, -1.18f})
+          detail("COIL CLIP", M_RBOX, around(0.394f, a) + Vec3(0, 0, z),
+                 Vec3(0.20f, 0.049f, 0.087f), alloy, casing, roll);
+      }
       muzzleZ = -2.98f;
     } break;
     default: { // missile pod
@@ -197,6 +399,8 @@ void buildCannon(Builder& b, const Palette& pal, int sys, int weapon, int pylon,
       for (int i = 0; i < 6; ++i) {
         Vec3 o((i % 3 - 1) * 0.29f, i < 3 ? 0.165f : -0.165f, 0);
         int tube = P("TUBE", Role::CannonBarrel, M_TUBE, o + Vec3(0, 0, -1.32f), Vec3(0.25f, 0.25f, 0.5f), pal.dark, 15, body);
+        detail("LAUNCH CELL COLLAR", M_RING, o + Vec3(0, 0, -1.56f),
+               Vec3(0.258f, 0.258f, 0.093f), alloy, tube);
         P("WARHEAD", Role::CannonAux, M_NOSE, o + Vec3(0, 0, -1.33f), Vec3(0.16f, 0.16f, 0.36f), pal.accent, 5, tube);
       }
       for (int s = -1; s <= 1; s += 2) {
@@ -204,8 +408,28 @@ void buildCannon(Builder& b, const Palette& pal, int sys, int weapon, int pylon,
         P("EXHAUST VENT", Role::CannonAux, M_RBOX, Vec3(s * 0.23f, 0, 1.32f), Vec3(0.36f, 0.5f, 0.08f), pal.dark, 9, body);
       }
       P("SEEKER DOME", Role::Detail, M_SPHERE, Vec3(0, -0.4f, -0.9f), Vec3(0.22f), Vec3(0.3f, 0.2f, 0.1f), 4, body, Z, MAT_GLASS);
+      receiverHalfWidth = 0.489f;
+      for (float side : {-1.0f, 1.0f}) {
+        int hatch = detail("CELL ACCESS DOOR", M_ACCESS_PANEL, Vec3(side * 0.49f, 0, -0.53f),
+                           Vec3(0.55f, 0.094f, 1.18f), gunmetal, body, Vec3(0, 0, -side * 90), MAT_ACCESS);
+        for (int i = 0; i < 3; ++i)
+          detail("CELL LATCH", M_RBOX, Vec3(side * 0.548f, -0.15f, -0.9f + 0.36f * i),
+                 Vec3(0.049f, 0.083f, 0.12f), alloy, hatch);
+      }
       muzzleZ = -1.78f;
     } break;
+  }
+  // Small receiver covers and captive screws are common to the two mounting standards.
+  for (float side : {-1.0f, 1.0f}) {
+    Vec3 roll(0, 0, -side * 90);
+    float z = weapon == W_MISSILE ? 0.65f : 0.54f;
+    int cover = detail("SERVICE COVER", M_ACCESS_PANEL, Vec3(side * receiverHalfWidth, 0.05f, z),
+                       Vec3(0.24f, 0.085f, 0.69f), gunmetal, body, roll, MAT_ACCESS);
+    for (float end : {-1.0f, 1.0f})
+      detail("CAPTIVE SCREW", M_PRISM, Vec3(side * (receiverHalfWidth + 0.049f), 0.05f, z + 0.244f * end),
+             Vec3(0.051f, 0.051f, 0.023f), alloy, cover, Vec3(0, 90, 0));
+    detail("STATUS WINDOW", M_RBOX, Vec3(side * (receiverHalfWidth + 0.048f), 0.05f, z),
+           Vec3(0.017f, 0.027f, 0.181f), wc, cover, Z, MAT_EMISSIVE, 0.54f);
   }
   // how it hangs from the pylon
   for (int k = 0; k < 2; ++k) P("MOUNT LUG", Role::Detail, M_RBOX, Vec3(0, 0.27f, -0.35f + 0.8f * k), Vec3(0.1f, 0.14f, 0.18f), pal.dark, 8, body);
@@ -249,6 +473,9 @@ void buildFreighter(Builder& b, Palette pal, int w0, int w1) {
   b.s.parts[shield].internal = true;
   b.add("DOCKING RADAR", R::Sensor, M_RBOX, Vec3(0, 1.71f, -6.75f),
         Vec3(1.42f, 0.38f, 0.87f), Z, steel, 28, bridge);
+  for (int sign : {-1, 1})
+    addAccessHatch(b, bridge, Vec3(sign * 1.63f, 1.65f, -7.36f), Vec3(1.31f, 0.14f, 1.66f),
+                   pal.hull2, amber, Vec3(0, sign * -9.0f, sign * -8.0f));
 
   int deck = b.add("CARGO DECK", R::Hull, M_SQPRISM, Vec3(0, -0.13f, 0.1f), Vec3(6.7f, 0.73f, 11.1f),
                    Z, pal.hull2, 260, keel);
@@ -265,16 +492,18 @@ void buildFreighter(Builder& b, Palette pal, int w0, int w1) {
     }
     b.pair("CARGO LOCK", R::Detail, M_RBOX, Vec3(2.85f, 0.55f, z),
            Vec3(0.38f, 0.55f, 0.87f), Z, pal.accent, 19, pod, pod);
-    b.add("POD ACCESS HATCH", R::Skin, M_RBOX, Vec3(-0.8f, 2.46f, z),
+    b.add("POD ACCESS HATCH", R::Skin, M_ACCESS_PANEL, Vec3(-0.8f, 2.46f, z),
           Vec3(1.52f, 0.17f, 1.26f), Z, pal.hull, 30, pod, -1, MAT_STENCIL);
+    addServiceBay(b, pod, "CARGO CONDITIONING GRILLE", Vec3(0.96f, 2.48f, z),
+                  Vec3(1.49f, 0.26f, 1.82f), steel * 0.55f, amber);
   }
 
   int rail = b.pair("CARGO SIDE RAIL", R::Hull, M_SQPRISM, Vec3(3.35f, 0.05f, 0.2f), Vec3(1.24f, 0.94f, 12.1f),
                     Z, pal.hull2, 160, deck, deck);
   for (int i = 0; i < 8; ++i) {
     float z = -4.95f + i * 1.43f;
-    b.pair("RAIL ARMOR PANEL", R::Skin, M_RBOX, Vec3(3.95f, 0.10f, z), Vec3(0.16f, 0.7f, 1.29f),
-           Z, i % 3 == 0 ? pal.accent : pal.hull, 31, rail, rail + 1);
+    b.pair("RAIL ARMOR PANEL", R::Skin, M_ACCESS_PANEL, Vec3(3.95f, 0.10f, z), Vec3(0.70f, 0.16f, 1.29f),
+           Vec3(0, 0, -90), i % 3 == 0 ? pal.accent : pal.hull, 31, rail, rail + 1, MAT_ACCESS);
     b.pair("RAIL BRACE", R::Detail, M_SQPRISM, Vec3(3.06f, -0.58f, z), Vec3(1.54f, 0.39f, 0.4f),
            Z, steel, 24, rail, rail + 1, MAT_ALLOY);
   }
@@ -301,10 +530,19 @@ void buildFreighter(Builder& b, Palette pal, int w0, int w1) {
   for (int i = 0; i < 9; ++i)
     b.pair("DRIVE COOLING FIN", R::EngineAux, M_RBOX, Vec3(4.44f, 0.52f, 5.18f + 0.35f * i),
            Vec3(0.24f, 1.37f, 0.095f), Vec3(0, 0, -8), steel, 8, core, core + 1, MAT_ALLOY);
+  for (int side = 0; side < 2; ++side) {
+    float sign = side == 0 ? -1.0f : 1.0f;
+    addServiceBay(b, core + side, "DRIVE COOLING GRILLE", Vec3(sign * 3.26f, 1.69f, 6.54f),
+                  Vec3(1.50f, 0.33f, 2.77f), steel * 0.49f, amber);
+  }
   b.pair("CLEARANCE LIGHT", R::Light, M_RBOX, Vec3(3.97f, 0.60f, -4.9f), Vec3(0.085f, 0.11f, 0.61f),
          Z, amber, 7, rail, rail + 1, MAT_EMISSIVE, 2.6f);
-  b.pair("DOCKING SKID", R::Detail, M_SQPRISM, Vec3(1.35f, -1.39f, 0.5f), Vec3(0.46f, 0.26f, 6.2f),
-         Z, pal.dark, 58, keel, keel);
+  for (int side = 0; side < 2; ++side) {
+    float sign = side == 0 ? -1.0f : 1.0f;
+    for (float z : {-3.45f, 3.38f})
+      addLandingGear(b, pal, keel, std::string(sideName(side)) + (z < 0 ? " FORWARD GEAR" : " REAR GEAR"),
+                     Vec3(sign * 1.91f, -1.35f, z), Vec3(sign * 2.37f, -2.55f, z + 0.27f), 0.94f, 1.62f);
+  }
 }
 
 void buildRaider(Builder& b, const Palette& pal, int w0, int w1) {
@@ -343,9 +581,9 @@ void buildRaider(Builder& b, const Palette& pal, int w0, int w1) {
     float z = -6.8f + 1.74f * i;
     // Keep the cap embedded in the spar while its exposed face sits outside the spar hitbox.
     float bottom = 0.265f + 0.034f * i, top = 0.51f + 0.014f * i;
-    b.pair("SPAR CAP", R::Skin, M_RBOX, Vec3(2.83f, (bottom + top) * 0.5f, z),
+    b.pair("SPAR CAP", R::Skin, M_ACCESS_PANEL, Vec3(2.83f, (bottom + top) * 0.5f, z),
            Vec3(1.04f, top - bottom, 1.44f), Z, i <= 1 ? pal.accent * 0.68f : pal.hull2,
-           34, fork, fork + 1, i == 2 ? MAT_STENCIL : MAT_HULL);
+           34, fork, fork + 1, i == 2 ? MAT_STENCIL : MAT_ACCESS);
     b.pair("OUTRIGGER ACCESS PANEL", R::Skin, M_RBOX, Vec3(3.47f, -0.19f, z),
            Vec3(0.18f, 0.66f, 1.42f), Z, pal.hull, 29, fork, fork + 1);
   }
@@ -377,14 +615,24 @@ void buildRaider(Builder& b, const Palette& pal, int w0, int w1) {
     b.pair("DORSAL ARMOR", R::Skin, M_RBOX, Vec3(0.81f, 1.0f - 0.026f * i, z),
            Vec3(1.18f, 0.14f, 1.28f), Z, i == 1 ? pal.accent * 0.68f : pal.hull2, 43, keel, keel);
   }
+  for (int sign : {-1, 1})
+    addAccessHatch(b, cockpit, Vec3(sign * 1.16f, 0.90f, -3.82f), Vec3(0.76f, 0.14f, 1.73f),
+                   pal.hull2, pal.glow, Vec3(-7, sign * 5.0f, sign * -10.0f));
+  addServiceBay(b, keel, "REACTOR ACCESS GRILLE", Vec3(0, 1.06f, 1.50f),
+                Vec3(0.98f, 0.26f, 2.31f), steel * 0.65f, pal.glow);
+  for (int side = 0; side < 2; ++side) {
+    float sign = side == 0 ? -1.0f : 1.0f;
+    addServiceBay(b, core + side, "DRIVE INTAKE GRILLE", Vec3(sign * 4.51f, 0.12f, 3.96f),
+                  Vec3(1.30f, 0.24f, 1.65f), steel * 0.58f, pal.glow, -sign * 90.0f);
+  }
   b.pair("RUNNING LIGHT", R::Light, M_RBOX, Vec3(3.02f, 0.16f, -7.87f), Vec3(0.14f, 0.08f, 0.35f),
          Z, pal.glow, 6, fork, fork + 1, MAT_EMISSIVE, 1.8f);
 }
 
 } // namespace
 
-void Ship::buildKestrel(const Palette& pal, int w0, int w1, uint32_t seed) {
-  Builder b(*this, seed);
+void Ship::buildKestrel(const Palette& pal, int w0, int w1, uint32_t seed, LandingGear gear) {
+  Builder b(*this, seed, gear);
   const Vec3 Z(0, 0, 0);
   using R = Role;
   // a part whose mesh was modelled in ship space: it goes where its mesh says it belongs
@@ -430,7 +678,7 @@ void Ship::buildKestrel(const Palette& pal, int w0, int w1, uint32_t seed) {
         Vec3(0.15f, 0.045f, 1.2f), Vec3(stripePitch, 0, 0), pal.accent, 10, spine);
 
   // ---------------------------------------------------------------- fittings
-  b.pair("LANDING SKID", R::Detail, M_SQPRISM, Vec3(0.7f, -1.03f, 1.0f), Vec3(0.18f, 0.4f, 2.6f), Z, pal.dark, 40, keel, keel);
+
   b.add("VENTRAL SENSOR POD", R::Sensor, M_SPHERE, Vec3(0, -0.72f, -3.6f), Vec3(0.55f, 0.36f, 1.1f), Z, pal.dark, 25, fwd);
   b.pair("PITOT TUBE", R::Detail, M_CYL, Vec3(0.91f, 0.06f, -9.13f), Vec3(0.055f, 0.055f, 0.36f), Z, pal.dark, 6, nose, nose);
   b.pair("FORMATION LIGHT", R::Light, M_RBOX, Vec3(1.25f, 0.42f, -1.2f), Vec3(0.03f, 0.05f, 0.9f), Z, pal.glow, 6, keel, keel, MAT_EMISSIVE, 1.5f);
@@ -606,9 +854,7 @@ void Ship::buildKestrel(const Palette& pal, int w0, int w1, uint32_t seed) {
     b.add("LANDING LIGHT", R::Light, M_SPHERE, Vec3(0, -0.62f, -6.1f), Vec3(0.12f), Z, Vec3(1.0f, 0.95f, 0.8f), 4, fwd, -1, MAT_EMISSIVE, 2.5f);
     b.add("BELLY BEACON", R::Light, M_SPHERE, Vec3(0, -0.9f, 1.8f), Vec3(0.11f), Z, Vec3(1.0f, 0.15f, 0.1f), 4, keel, -1, MAT_EMISSIVE, 4.0f);
     for (int i = 0; i < 2; ++i) b.add("FUEL DUMP PIPE", R::Detail, M_TUBE, Vec3(i ? 0.25f : -0.25f, -0.2f, 7.55f), Vec3(0.07f, 0.07f, 0.5f), Vec3(0, 180, 0), Vec3(0.3f, 0.31f, 0.33f), 4, tail);
-    for (int i = 0; i < 2; ++i) { // landing skid struts
-      for (int sdx = -1; sdx <= 1; sdx += 2) b.add("SKID STRUT", R::Detail, M_CYL, Vec3(sdx * 0.7f, -0.93f, 0.1f + 1.8f * i), Vec3(0.07f, 0.07f, 0.3f), Vec3(90, 0, 0), Vec3(0.3f, 0.31f, 0.33f), 8, keel);
-    }
+
   }
 
   // Exposed service modules are separate parts so hoses, clamps and the
@@ -638,27 +884,45 @@ void Ship::buildKestrel(const Palette& pal, int w0, int w1, uint32_t seed) {
            Vec3(4.02f + 0.30f * i, 0.047f, 2.62f - 0.016f * i), Vec3(0.14f, 0.09f, 0.25f),
            Vec3(0, 3, 0), i == 1 ? pal.accent : titanium, 5, bus, bus + 1,
            i == 1 ? MAT_HULL : MAT_ALLOY);
-  for (int i = 0; i < 2; ++i)
-    b.pair("SERVICE LATCH", R::Detail, M_RBOX, Vec3(2.69f + 0.33f * i, 1.58f, 4.75f),
-           Vec3(0.17f, 0.10f, 0.44f), Z, i == 0 ? pal.accent : pal.dark, 8, jacket, jacket + 1);
+  for (int side = 0; side < 2; ++side) {
+    float sign = side == 0 ? -1.0f : 1.0f;
+    addServiceBay(b, jacket + side, "DRIVE ACCESS GRILLE", Vec3(sign * 2.45f, 1.63f, 4.84f),
+                  Vec3(1.34f, 0.29f, 2.18f), titanium * 0.7f, pal.glow);
+    addServiceBay(b, wmid + side, "WING SERVICE GRILLE", Vec3(sign * 4.69f, -0.071f, 0.37f),
+                  Vec3(0.88f, 0.19f, 1.61f), titanium * 0.57f, pal.glow);
+  }
+
+  for (int sign : {-1, 1}) {
+    addAccessHatch(b, nose, Vec3(sign * 0.52f, 0.36f, -8.14f), Vec3(0.64f, 0.12f, 1.44f),
+                   pal.hull2, pal.glow, Vec3(-6, sign * 6.0f, sign * -11.0f));
+    addAccessHatch(b, fwd, Vec3(sign * 0.91f, 0.595f, -5.65f), Vec3(0.47f, 0.12f, 1.05f),
+                   pal.hull2, pal.glow, Vec3(-9, sign * 4.0f, sign * -21.0f));
+  }
+
+  for (int side = 0; side < 2; ++side) {
+    float sign = side == 0 ? -1.0f : 1.0f;
+    addLandingGear(b, pal, keel, std::string(sideName(side)) + " MAIN GEAR",
+                   Vec3(sign * 0.96f, -0.73f, 1.62f), Vec3(sign * 1.77f, -2.55f, 2.14f), 0.77f, 1.16f, sign * 18.0f);
+  }
+  addLandingGear(b, pal, fwd, "NOSE GEAR", Vec3(0, -0.57f, -5.10f), Vec3(0, -2.55f, -5.58f), 0.57f, 0.93f);
 
   // ---------------------------------------------------------------- weapons
   buildCannon(b, pal, 0, w0, pylonW, Vec3(3.0f, -1.2f, -0.6f));
   buildCannon(b, pal, 1, w1, pylonW + 1, Vec3(3.0f, -1.2f, -0.6f));
 }
 
-void Ship::build(const Palette& pal, int w0, int w1, uint32_t seed, ShipType hull) {
+void Ship::build(const Palette& pal, int w0, int w1, uint32_t seed, ShipType hull, LandingGear gear) {
   type = hull;
   parts.clear();
   weapon[0] = w0; weapon[1] = w1;
   glow = pal.glow;
   if (type == ShipType::Freighter) {
-    Builder b(*this, seed);
+    Builder b(*this, seed, gear);
     buildFreighter(b, pal, w0, w1);
   } else if (type == ShipType::Raider) {
     Builder b(*this, seed);
     buildRaider(b, pal, w0, w1);
-  } else buildKestrel(pal, w0, w1, seed);
+  } else buildKestrel(pal, w0, w1, seed, gear);
 
   recompute();
   baseMass = stats.mass;

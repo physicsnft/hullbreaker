@@ -3,6 +3,7 @@
 #pragma once
 #include "math.h"
 #include "meshes.h"
+#include "textures.h"
 #include <string>
 #include <vector>
 #include <vulkan/vulkan.h>
@@ -13,7 +14,7 @@ struct InstanceData {
   float model[16];
   float color[4];  // rgb, a = emissive strength
   float params[4]; // material, damage, seed, intensity
-  float local[4];  // xyz = the part's position on its ship, w = 1 to texture in ship space (seamless across parts)
+  float local[4];  // xyz = the part's position on its ship, w flags: bit 0 uses ship-space mapping, bit 1 selects the Kestrel finish
 };
 struct ParticleData {
   float pos[3];
@@ -56,7 +57,7 @@ struct RendererOptions {
   bool vsync = true;
   int msaa = 4;
   bool validation = false;
-  int textureSize = 2048;
+  int textureSize = kDefaultShipTextureSize;
 };
 
 class Renderer {
@@ -70,6 +71,7 @@ class Renderer {
   const std::string& gpuName() const { return gpuName_; }
   int samples() const { return (int)samples_; }
   int textureSize() const { return texSize_; }
+  int environmentTextureSize() const { return environmentTexSize_; }
   double textureSeconds() const { return texSeconds_; }
 
  private:
@@ -89,6 +91,7 @@ class Renderer {
   void createPipelines();
   void createMeshBuffers();
   void createTextures();
+  void uploadTextures(const TextureSet& ts, Image* images);
   void createFrameResources();
   uint32_t findMemoryType(uint32_t bits, VkMemoryPropertyFlags props);
   Buffer createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags props, bool map);
@@ -130,7 +133,8 @@ class Renderer {
              particlePipe_ = VK_NULL_HANDLE, uiPipe_ = VK_NULL_HANDLE;
 
   Buffer meshVB_, meshIB_;
-  Image tex_[2]; // surface texture arrays A (colour, roughness) and B (normal, occlusion, wear)
+  static constexpr int kSurfaceImages = 4;
+  Image tex_[kSurfaceImages]; // environment A/B, then high-resolution A/B
   VkSampler sampler_ = VK_NULL_HANDLE;
   bool aniso_ = false;
   float maxAniso_ = 1;
@@ -145,7 +149,7 @@ class Renderer {
     VkDescriptorSet set = VK_NULL_HANDLE;
   } frames_[kFrames];
   int frame_ = 0;
-  int texSize_ = 0;
+  int texSize_ = 0, environmentTexSize_ = 0;
   double texSeconds_ = 0;
   bool resized_ = false;
 

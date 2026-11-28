@@ -357,6 +357,50 @@ struct SMesh {
   }
 };
 
+// Clipped corners, stepped bevels and a pocket with real inner walls.
+MeshData makeServiceCover(bool open) {
+  constexpr float outline[][2] = {
+      {-0.5f, -0.34f}, {-0.34f, -0.5f}, {0.34f, -0.5f}, {0.5f, -0.34f},
+      {0.5f, 0.34f}, {0.34f, 0.5f}, {-0.34f, 0.5f}, {-0.5f, 0.34f}};
+  struct Rim { float scale, y; };
+  const Rim rims[] = {{0.92f, -0.50f}, {1.0f, -0.31f}, {0.96f, 0.27f}, {0.84f, 0.50f},
+                      {0.68f, 0.50f}, {0.58f, 0.21f}, {0.58f, -0.50f}};
+  SMesh mesh;
+  int rings = open ? 7 : 4;
+  auto point = [&](int ring, int corner) {
+    const Rim& r = rims[ring];
+    return Vec3(outline[corner][0] * r.scale, r.y, outline[corner][1] * r.scale);
+  };
+  for (int ring = 0; ring + 1 < rings; ++ring) {
+    for (int i = 0; i < 8; ++i) {
+      int j = (i + 1) % 8;
+      Vec3 a = point(ring, i), b = point(ring, j), c = point(ring + 1, j), d = point(ring + 1, i);
+      Vec3 radial(a.x + b.x, 0, a.z + b.z);
+      Vec3 out = radial * (rims[ring + 1].y - rims[ring].y)
+               + Vec3(0, rims[ring].scale - rims[ring + 1].scale, 0);
+      uint32_t ia = mesh.v(a), ib = mesh.v(b), ic = mesh.v(c), id = mesh.v(d);
+      mesh.quad(ia, ib, ic, id, out);
+    }
+  }
+  if (open) {
+    for (int i = 0; i < 8; ++i) {
+      int j = (i + 1) % 8;
+      uint32_t a = mesh.v(point(0, i)), b = mesh.v(point(0, j));
+      uint32_t c = mesh.v(point(rings - 1, j)), d = mesh.v(point(rings - 1, i));
+      mesh.quad(a, b, c, d, Vec3(0, -1, 0));
+    }
+  } else for (int end : {0, rings - 1}) {
+    Vec3 out(0, end == 0 ? -1.0f : 1.0f, 0);
+    uint32_t center = mesh.v(Vec3(0, rims[end].y, 0), out);
+    for (int i = 0; i < 8; ++i) {
+      uint32_t a = mesh.v(point(end, i), out), b = mesh.v(point(end, (i + 1) % 8), out);
+      mesh.tri(center, a, b, out, false);
+    }
+  }
+  ShipMeshInfo unused;
+  return mesh.finish(unused);
+}
+
 // ---- fuselage master shape: cross-sections at control stations, interpolated smoothly
 struct Sec { float z, w, ht, hb, yc, n; };
 const Sec kFuse[] = {
@@ -685,6 +729,8 @@ void buildMeshes(std::vector<MeshData>& out) {
   out[M_PRISM] = makeCyl(6, false);
   out[M_WING_R] = makeBlade(-0.5f, 0.5f, -0.05f, 0.4f, 0.5f, 0.3f, 0);
   out[M_WING_L] = makeBlade(-0.5f, 0.5f, -0.05f, 0.4f, 0.5f, 0.3f, 1);
+  out[M_ACCESS_PANEL] = makeServiceCover(false);
+  out[M_SERVICE_FRAME] = makeServiceCover(true);
   out[M_RBOX] = makePrism(9.0f, 0.10f);
   out[M_SQPRISM] = makePrism(4.0f, 0.06f);
   out[M_NOSE] = makeNose();

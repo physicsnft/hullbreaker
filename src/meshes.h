@@ -30,6 +30,7 @@ enum MeshId {
   M_RING,    // band with a rounded section (clamps, coils, cooling rings)
   M_POD,     // streamlined pod, pointed at both ends
   M_S_ARMOR0, M_S_ARMOR_LAST = M_S_ARMOR0 + 95, // fuselage skin plates: band * 8 + sector
+  M_ACCESS_PANEL, M_SERVICE_FRAME,
   M_S_FREIGHTER_BRIDGE, M_S_RAIDER_HULL, M_S_RAIDER_SPAR,
   M_S_ENGINE_SHOULDER, M_S_ENGINE_JACKET,
   M_S_WING0, M_S_WING_LAST = M_S_WING0 + 5,
@@ -54,7 +55,13 @@ enum Material {
   MAT_STRUCT = 10, // station walls, girders, machinery
   MAT_DUCT = 11,   // inside and outside of engine intakes and nozzles; intensity = heat
   MAT_STENCIL = 12, // painted hull plate with a service stencil
-  MAT_ALLOY = 13 // brushed bare metal on fittings
+  MAT_ALLOY = 13, // brushed bare metal on fittings
+  MAT_ACCESS = 14, // machined access covers with etched gasket and edge wear
+  MAT_WEAPON = 15,
+  MAT_WEAPON_ALLOY = 16,
+  MAT_WEAPON_ACCESS = 17,
+  MAT_HANGAR_WALL = 18,
+  MAT_HANGAR_PAD = 19
 };
 
 struct Vertex {

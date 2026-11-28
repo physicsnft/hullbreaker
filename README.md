@@ -109,11 +109,13 @@ painted skin is a grid of plates (12 bands by 8 sectors) shaped to follow its su
 see into them. The exhaust is ray-marched in the fragment shader as a volume of glowing
 gas with a dense core, shock diamonds and a spreading mantle.
 
-**Textures.** Four tileable surface sets (hull plating, rock, ice, station plating) are
-generated at start-up at 2048x2048 with full mip chains and sampled with anisotropic
-filtering. Each set has colour, roughness, normal, occlusion and wear maps. They are
-applied by triplanar projection, so no mesh needs texture coordinates. `--texsize N`
-changes the resolution (512 to 4096); `--dump-textures DIR` writes the maps out as images.
+**Textures.** Hull plating and weapon hardware use separate 4096x4096 procedural maps by
+default. Weapons use a smaller tile to resolve machining marks, heat stains and pitting.
+The hangar also uses a 4096x4096 deck map and a 4096x4096 wall atlas, mapped once across the bay.
+Rock, ice and small station props use textures at up to 2048x2048. All sets have colour,
+roughness, normal, occlusion and wear maps, with full mip chains and anisotropic filtering.
+Triplanar projection applies them without mesh texture coordinates. Use `--texsize N` to
+lower the resolution or `--dump-textures DIR` to export the maps.
 
 **Shading.** Lit surfaces use a physically based model (GGX specular, Fresnel) with two
 lights and an analytic reflection of the surroundings: the star, nebula and planets in

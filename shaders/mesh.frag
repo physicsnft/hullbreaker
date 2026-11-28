@@ -19,18 +19,21 @@ layout(location = 0) out vec4 outColor;
 
 const float PI = 3.14159265;
 
-layout(set = 0, binding = 1) uniform sampler2DArray texA; // rgb colour multiplier / 1.3, a roughness
-layout(set = 0, binding = 2) uniform sampler2DArray texB; // rg normal, b occlusion, a wear
+layout(set = 0, binding = 1) uniform sampler2DArray envA; // rgb colour multiplier / 1.3, a roughness
+layout(set = 0, binding = 2) uniform sampler2DArray envB; // rg normal, b occlusion, a wear
+
+layout(set = 0, binding = 3) uniform sampler2DArray detailA;
+layout(set = 0, binding = 4) uniform sampler2DArray detailB;
 
 struct Surf { vec3 albedo; float rough; vec3 n; float ao; float wear; };
 // Triplanar mapping: the texture is projected along the three object axes and blended by the
 // surface normal, so no mesh needs texture coordinates and the pattern sticks to the object.
 // `n` is the object-space normal; the returned normal is object-space too.
-Surf triplanar(vec3 p, vec3 n, float layer, float bump) {
+Surf triplanar(sampler2DArray mapsA, sampler2DArray mapsB, vec3 p, vec3 n, float layer, float bump) {
   vec3 w = pow(abs(n), vec3(4.0));
   w /= w.x + w.y + w.z;
-  vec4 a = texture(texA, vec3(p.zy, layer)) * w.x + texture(texA, vec3(p.xz, layer)) * w.y + texture(texA, vec3(p.xy, layer)) * w.z;
-  vec4 bx = texture(texB, vec3(p.zy, layer)), by = texture(texB, vec3(p.xz, layer)), bz = texture(texB, vec3(p.xy, layer));
+  vec4 a = texture(mapsA, vec3(p.zy, layer)) * w.x + texture(mapsA, vec3(p.xz, layer)) * w.y + texture(mapsA, vec3(p.xy, layer)) * w.z;
+  vec4 bx = texture(mapsB, vec3(p.zy, layer)), by = texture(mapsB, vec3(p.xz, layer)), bz = texture(mapsB, vec3(p.xy, layer));
   vec4 b = bx * w.x + by * w.y + bz * w.z;
   vec2 tx = (bx.rg * 2.0 - 1.0) * bump, ty = (by.rg * 2.0 - 1.0) * bump, tz = (bz.rg * 2.0 - 1.0) * bump;
   Surf s;
@@ -54,7 +57,10 @@ vec3 envColor(vec3 d, float rough) {
       float bar = (1.0 - smoothstep(width * 0.18, width, stripe)) * (0.065 / width);
       float seg = smoothstep(0.47, 0.40, abs(fract(p.y * 0.22) - 0.5));
       float fade = 1.0 / (1.0 + 0.05 * dot(p, p));
-      col = vec3(0.07, 0.08, 0.095) + vec3(1.0, 0.96, 0.9) * 4.0 * bar * seg * fade;
+      float beam = bar * seg * fade;
+      // A rough surface reflects a little of the whole ceiling rather than a crisp bar.
+      beam = mix(beam, 0.032, smoothstep(0.27, 0.88, rough));
+      col = vec3(0.07, 0.08, 0.095) + vec3(1.0, 0.96, 0.9) * 4.0 * beam;
     } else { // deck
       col = vec3(0.11, 0.115, 0.125) * (0.5 + 0.8 * -d.y) + vec3(0.25, 0.14, 0.03) * 0.25 * smoothstep(0.2, 0.9, -d.y);
     }
@@ -73,7 +79,8 @@ vec3 envColor(vec3 d, float rough) {
   vec3 col = mix(G.nebA.rgb, G.nebB.rgb, smoothstep(0.3, 0.7, n)) * (0.2 + 1.3 * n) * (0.5 + G.nebParams.x);
   col += G.fog.rgb * 2.0 + G.ambient.rgb * 0.8;
   float cs = max(dot(d, L), 0.0);
-  col += G.sunColor.rgb * (pow(cs, 40.0) * 1.2 + pow(cs, 4.0) * 0.12); // halo; the disc itself is the analytic highlight
+  float haloPower = mix(40.0, 7.0, rough * rough);
+  col += G.sunColor.rgb * (pow(cs, haloPower) * mix(1.2, 0.22, rough) + pow(cs, 4.0) * 0.12);
   int count = int(G.misc.x + 0.5);
   for (int i = 0; i < count; ++i) {
     vec3 pd = G.planetPos[i].xyz - vWorld;
@@ -210,6 +217,7 @@ void main() {
   vec3 emissive = vec3(0.0);
   float selfLit = vColor.a;
   float metal = 0.0, rough = 0.6, F0d = 0.04, envOcc = 1.0;
+  float reflectionStrength = 1.0;
 
   // planar texture coordinates and the matching tangent frame
   vec3 an = abs(normalize(vObjN));
@@ -222,15 +230,23 @@ void main() {
 
   vec3 nObj = normalize(vec3(dot(N, vAxX), dot(N, vAxY), dot(N, vAxZ)));
 
-  if (mat == 0 || mat == 12) { // painted hull, with exposed substrate at chips and scuffs
-    vec3 tp = vPart.w > 0.5 ? (vLocal + vPart.xyz) / 6.0 : vLocal / 6.0 + floor(seed * 8.0) * 0.37;
-    Surf s = triplanar(tp, nObj, 0.0, 1.0);
-    Surf d = triplanar(tp * 3.3 + 0.31, nObj, 0.0, 0.48);
+  int surfaceFlags = int(vPart.w);
+  bool sharedMapping = (surfaceFlags & 1) != 0;
+  bool kestrelFinish = (surfaceFlags & 2) != 0;
+  bool weaponFinish = mat == 15 || mat == 16 || mat == 17;
+  float shipLayer = weaponFinish ? 1.0 : 0.0;
+  if (mat == 0 || mat == 12 || mat == 14 || mat == 15 || mat == 17) { // painted hull, with exposed substrate at chips and scuffs
+    vec3 point = sharedMapping ? vLocal + vPart.xyz : vLocal;
+    vec3 tp = point / (weaponFinish ? 1.5 : 6.0);
+    if (!sharedMapping) tp += floor(seed * 8.0) * 0.37;
+    Surf s = triplanar(detailA, detailB, tp, nObj, shipLayer, 1.0);
+    Surf d = triplanar(detailA, detailB, tp * 3.3 + 0.31, nObj, shipLayer, 0.48);
     float lum = dot(albedo, vec3(0.333));
     float bare = 1.0 - smoothstep(0.065, 0.13, lum);
     // Oxidation is concentrated at rough, reddish patches in the surface map.
-    float oxide = smoothstep(0.17, 0.53, s.albedo.r - s.albedo.b)
-                * smoothstep(0.50, 0.77, s.rough);
+    float oxide = smoothstep(0.24, 0.50, s.albedo.r - s.albedo.b)
+                * smoothstep(0.64, 0.84, s.rough) * smoothstep(0.26, 0.56, s.wear);
+    if (weaponFinish) oxide = 0.0;
     float wear = max(s.wear, d.wear * 0.8);
     float worn = smoothstep(0.19, 0.65, wear);
     float coat = (1.0 - bare) * (1.0 - worn);
@@ -252,22 +268,50 @@ void main() {
       albedo = mix(albedo, vec3(0.75, 0.42, 0.065), band * decalWear);
       coat = max(coat, max(serial, band) * decalWear);
     }
+    // Machined hatches carry their own gasket line and intermittent scuffs at the lip.
+    float lip = 0.0, gasket = 0.0;
+    if (mat == 14 || mat == 17) {
+      vec2 q = abs(vObj.xz);
+      float edge = max(max(q.x, q.y), (q.x + q.y) / 1.68);
+      float aa = max(fwidth(edge), 0.004);
+      float face = smoothstep(0.25, 0.9, nObj.y);
+      gasket = (1.0 - smoothstep(0.008, 0.008 + aa, abs(edge - 0.35))) * face;
+      float scuff = noise3(vLocal * vec3(19.0, 19.0, 9.0) + seed * 4.0);
+      lip = smoothstep(0.383, 0.383 + aa, edge) * smoothstep(0.35, 0.72, scuff) * face;
+      coat *= 1.0 - lip;
+    }
     vec3 under = mix(vec3(0.28, 0.31, 0.34), albedo * 1.45 + 0.025, bare);
-    albedo = mix(under, albedo, coat) * s.albedo * mix(vec3(1.0), d.albedo, 0.42);
-    albedo = mix(albedo, vec3(0.105, 0.035, 0.016), oxide * 0.90) * mix(1.0, s.ao * d.ao, 0.53);
-    float coatMetal = mix(0.28, 0.09, smoothstep(0.12, 0.32, lum));
-    metal = mix(0.95, coatMetal, coat) * vParams.w * (1.0 - oxide * 0.93);
-    rough = mix(0.18 + 0.30 * s.rough, 0.26 + 0.65 * s.rough, coat) + (d.rough - 0.4) * 0.22;
-    rough = mix(rough, 0.88, oxide);
+    vec3 surfaceColor = s.albedo * mix(vec3(1.0), d.albedo, 0.42);
+    if (kestrelFinish && !weaponFinish) {
+      // Lift neutral grime selectively, leaving recessed seams and colored marks intact.
+      float neutral = 1.0 - smoothstep(0.07, 0.24, s.albedo.r - s.albedo.b);
+      float exposed = smoothstep(0.66, 0.96, s.ao * d.ao);
+      surfaceColor = mix(surfaceColor, max(surfaceColor, vec3(0.97)), 0.29 * neutral * exposed);
+    }
+    albedo = mix(under, albedo, coat) * surfaceColor;
+    albedo = mix(albedo, vec3(0.075, 0.036, 0.020), oxide * 0.72) * mix(1.0, s.ao * d.ao, 0.53);
+    metal = mix(0.82, 0.055, coat) * vParams.w * (1.0 - oxide * 0.93);
+    albedo *= 1.0 - gasket * 0.72;
+    rough = mix(0.48 + 0.29 * s.rough, 0.67 + 0.26 * s.rough, coat) + (d.rough - 0.4) * 0.14;
+    rough = mix(rough, 0.91, oxide);
+    rough = mix(rough, 0.47, max(lip, worn * 0.6) * 0.7);
     N = TO_WORLD(normalize(s.n + (d.n - nObj)));
     envOcc = s.ao * mix(1.0, d.ao, 0.6);
-    F0d = 0.052;
-  } else if (mat == 13) { // brushed alloy on exposed service hardware
-    Surf s = triplanar(vLocal * 2.7 + seed * 4.0, nObj, 0.0, 0.33);
-    float grain = noise3(vLocal * vec3(78.0, 91.0, 8.0));
+    F0d = 0.034;
+    reflectionStrength = mix(0.74, 0.55, coat);
+    if (kestrelFinish) {
+      rough -= 0.045 * (1.0 - coat) * (1.0 - oxide);
+      reflectionStrength += 0.045 * (1.0 - coat);
+    }
+  } else if (mat == 13 || mat == 16) { // brushed alloy on exposed service hardware
+    float frequency = weaponFinish ? (1.0 / 1.5) : 2.7;
+    Surf s = triplanar(detailA, detailB, vLocal * frequency + seed * 4.0, nObj, shipLayer, weaponFinish ? 0.82 : 0.33);
+    float grain = mix(0.5, noise3(vLocal * vec3(78.0, 91.0, 8.0)), resolvable(80.0));
     albedo = albedo * 1.8 * s.albedo * (0.91 + grain * 0.16);
     metal = 0.96;
-    rough = mix(0.17, 0.52, s.rough) + 0.08 * grain;
+    rough = (weaponFinish ? 0.41 : 0.46) + 0.35 * s.rough + 0.055 * (grain - 0.5);
+    reflectionStrength = 0.68;
+    if (kestrelFinish) { rough -= 0.055; reflectionStrength += 0.045; }
     N = TO_WORLD(s.n);
     envOcc = s.ao;
   } else if (mat == 11) { // ---- engine intake or nozzle: heat-stained metal outside, soot and glow inside
@@ -276,14 +320,15 @@ void main() {
     bool inner = dot(nObj.xy, vObj.xy) < -0.02;
     float petal = abs(fract(atan(vObj.y, vObj.x) * 18.0 / 6.2832) - 0.5);
     float seam = smoothstep(0.455, 0.5, petal) * smoothstep(0.2, 0.3, zrel) * heat; // overlapping nozzle petals
-    Surf s = triplanar(vLocal * 0.8 + seed, nObj, 3.0, 0.5);
+    Surf s = triplanar(envA, envB, vLocal * 0.8 + seed, nObj, 2.0, 0.5);
     vec3 base = mix(albedo * 1.5, vec3(0.34, 0.33, 0.32), heat) * s.albedo;
     vec3 tint = mix(vec3(1.0), vec3(1.2, 0.95, 0.6), smoothstep(0.22, 0.48, zrel)); // titanium oxide colours: straw,
     tint = mix(tint, vec3(0.8, 0.55, 0.95), smoothstep(0.5, 0.72, zrel));           // purple,
     tint = mix(tint, vec3(0.42, 0.6, 1.1), smoothstep(0.72, 0.96, zrel));           // then blue at the hot end
     base *= mix(vec3(1.0), tint, heat * 0.85) * (1.0 - 0.65 * seam);
     metal = 1.0;
-    rough = 0.3 + 0.3 * s.rough;
+    rough = 0.49 + 0.28 * s.rough - (kestrelFinish ? 0.040 : 0.0);
+    reflectionStrength = 0.72;
     N = TO_WORLD(s.n);
     envOcc = s.ao;
     if (inner) {
@@ -297,7 +342,7 @@ void main() {
     albedo = base;
     selfLit = 0.0;
   } else if (mat == 10) { // ---- station structure: plated, bolted, scuffed
-    Surf s = triplanar(vLocal / 4.0 + floor(seed * 16.0) * 0.21, nObj, 3.0, 1.0);
+    Surf s = triplanar(envA, envB, vLocal / 4.0 + floor(seed * 16.0) * 0.21, nObj, 2.0, 1.0);
     albedo *= s.albedo;
     if (G.ambient.w > 0.5) albedo *= 0.75 + 0.25 * smoothstep(0.0, 2.5, vWorld.y); // station walls are dirtier near the deck
     metal = vParams.w;
@@ -311,18 +356,21 @@ void main() {
     float wear = fbm3(vLocal * 1.3 + seed * 7.0);
     float chips = smoothstep(0.6, 0.75, fbm3(vLocal * 4.0 + seed * 3.0));
     albedo *= 0.75 + 0.35 * wear;
-    albedo = mix(albedo, vec3(0.30, 0.16, 0.07), chips * 0.7);
+    float grease = smoothstep(0.52, 0.79, noise3(vLocal * vec3(3.7, 1.2, 7.3) + seed * 11.0)) * chips;
+    albedo = mix(albedo, vec3(0.12, 0.105, 0.084), chips * 0.60);
+    albedo *= 1.0 - 0.31 * grease;
     albedo *= 0.8 + 0.2 * ribs;
     float band = smoothstep(0.03, 0.0, abs(vObj.y - 0.18) - 0.07); // id stripe
     albedo = mix(albedo, vec3(0.85), band * 0.6 * (1.0 - chips));
-    Surf s = triplanar(vLocal / 4.0 + seed * 3.0, nObj, 3.0, 0.0);
+    Surf s = triplanar(envA, envB, vLocal / 4.0 + seed * 3.0, nObj, 2.0, 0.0);
     albedo *= s.albedo;
     metal = 0.15 + 0.6 * chips;
-    rough = 0.3 + 0.2 * wear + 0.4 * s.rough;
+    rough = 0.60 + 0.14 * wear + 0.24 * s.rough - 0.18 * grease;
+    reflectionStrength = 0.66;
   } else if (mat == 1) { // ---- rock: the texture at two scales, so both mountains and pebbles have detail
     vec3 q = vObj * 2.3 + seed * 31.0;
-    Surf a = triplanar(q, nObj, 1.0, 1.0);
-    Surf b = triplanar(q * 5.3 + 0.37, nObj, 1.0, 0.8);
+    Surf a = triplanar(envA, envB, q, nObj, 0.0, 1.0);
+    Surf b = triplanar(envA, envB, q * 5.3 + 0.37, nObj, 0.0, 0.8);
     float tone = fbm3(vObj * 2.0 + seed * 9.0);
     albedo *= a.albedo * (0.5 + 0.75 * dot(b.albedo, vec3(0.333))) * (0.6 + 0.7 * tone);
     albedo = mix(albedo, albedo * vec3(1.18, 0.96, 0.8), smoothstep(0.4, 0.7, tone));
@@ -332,9 +380,9 @@ void main() {
     rough = a.rough; F0d = 0.03; envOcc = 0.4 * a.ao * b.ao * (1.0 - crack);
   } else if (mat == 2) { // ---- canopy glass
     albedo = vColor.rgb * 0.12;
-    rough = 0.06; F0d = 0.09;
+    rough = 0.19; F0d = 0.075;
   } else if (mat == 4) { // ---- ice: clear blue where bare, white where frosted, split by fracture lines
-    Surf s = triplanar(vObj * 2.6 + seed * 31.0, nObj, 2.0, 1.0);
+    Surf s = triplanar(envA, envB, vObj * 2.6 + seed * 31.0, nObj, 1.0, 1.0);
     albedo = mix(albedo * 0.5, vec3(0.92, 0.97, 1.0), s.wear) * s.albedo;
     N = TO_WORLD(s.n);
     float crack = (1.0 - smoothstep(0.0, 0.03 + 0.03 * dmg, abs(fbm3(vObj * 4.5 + seed * 17.0) - 0.5))) * clamp(dmg * 2.2, 0.0, 1.0);
@@ -342,12 +390,10 @@ void main() {
     rough = s.rough; F0d = 0.06; envOcc = s.ao;
   } else if (mat == 5) { // ---- hangar deck plating
     vec2 w = vWorld.xz;
-    vec2 uv = w * 0.25;
-    vec2 g = abs(fract(uv) - 0.5);
-    float line = smoothstep(0.48, 0.497, max(g.x, g.y)) * clamp(1.0 - dist / 120.0, 0.0, 1.0);
-    float pv = hash21(floor(uv));
-    float wear = fbm3(vec3(w * 0.35, 3.0));
-    albedo *= 0.75 + 0.3 * pv;
+    vec2 uv = clamp((w + vec2(50.0, 90.0)) / vec2(100.0, 140.0), vec2(0.001), vec2(0.999));
+    vec4 fa = texture(detailA, vec3(uv, 2.0)), fb = texture(detailB, vec3(uv, 2.0));
+    float wear = fb.a;
+    albedo *= fa.rgb * 1.3;
     float r = length(w);
     // hazard ring around the service pad
     float ring = smoothstep(0.0, 0.15, r - 15.2) * smoothstep(0.0, 0.15, 16.6 - r);
@@ -360,14 +406,42 @@ void main() {
     albedo = mix(albedo, vec3(0.8), lane * 0.7 * worn);
     float lamp = smoothstep(0.32, 0.2, length(vec2(abs(w.x) - 29.0, (fract(w.y * 0.125) - 0.5) * 8.0)));
     emissive += vec3(0.1, 0.7, 1.0) * lamp * 2.5;
-    // soft contact shadow under the ship
-    albedo *= mix(0.3, 1.0, smoothstep(0.25, 1.15, length(w * vec2(0.085, 0.07))));
-    vec4 fa = texture(texA, vec3(w * 0.25, 3.0)), fb = texture(texB, vec3(w * 0.25, 3.0));
-    albedo *= fa.rgb * 1.3;
+    // Broad contact shadow under the ship, independent of the baked wear.
+    float contact = smoothstep(0.18, 1.13, length(w * vec2(0.12, 0.09)));
+    albedo *= mix(0.49, 1.0, contact);
     N = normalize(N + vec3(fb.r * 2.0 - 1.0, 0.0, fb.g * 2.0 - 1.0) * step(0.9, N.y));
-    metal = 0.45;
-    rough = fa.a + 0.08 + 0.2 * wear;
+    metal = 0.24;
+    rough = fa.a;
+    reflectionStrength = 0.60;
     envOcc = mix(0.35, 1.0, smoothstep(0.3, 1.3, length(w * vec2(0.085, 0.07)))) * fb.b;
+  } else if (mat == 19) { // black service tiles inside the painted safety ring
+    vec2 w = vWorld.xz;
+    vec2 uv = w * 0.25;
+    vec4 tile = texture(envA, vec3(uv, 2.0));
+    vec4 detail = texture(envB, vec3(uv, 2.0));
+    vec2 deckUV = (w + vec2(50.0, 90.0)) / vec2(100.0, 140.0);
+    vec4 weather = texture(detailA, vec3(deckUV, 2.0));
+    float contact = smoothstep(0.18, 1.13, length(w * vec2(0.12, 0.09)));
+    albedo *= tile.rgb * 1.3 * mix(vec3(0.54), weather.rgb * 1.45, 0.54) * mix(0.48, 1.0, contact);
+    N = normalize(N + vec3(detail.r * 2.0 - 1.0, 0.0, detail.g * 2.0 - 1.0) * smoothstep(0.5, 0.95, N.y));
+    metal = 0.44;
+    rough = mix(0.53, 0.83, tile.a) - 0.12 * (1.0 - weather.a);
+    reflectionStrength = 0.74;
+    envOcc = detail.b * mix(0.47, 1.0, contact);
+  } else if (mat == 18) { // four unique hangar walls in a 2x2 atlas
+    bool sideWall = abs(N.x) > abs(N.z);
+    float u = sideWall ? (vWorld.z + 72.0) / 120.0 : vWorld.x / 98.0 + 0.5;
+    vec2 quadrant = sideWall ? vec2(N.x < 0.0 ? 1.0 : 0.0, 0.0)
+                             : vec2(N.z < 0.0 ? 1.0 : 0.0, 1.0);
+    vec2 uv = (clamp(vec2(u, vWorld.y / 38.0), vec2(0.004), vec2(0.996)) + quadrant) * 0.5;
+    vec4 wa = texture(detailA, vec3(uv, 3.0)), wb = texture(detailB, vec3(uv, 3.0));
+    vec2 bump = wb.rg * 2.0 - 1.0;
+    N = normalize(N + (sideWall ? vec3(0.0, bump.y, bump.x) : vec3(bump.x, bump.y, 0.0)));
+    albedo *= wa.rgb * 1.3;
+    metal = vParams.w;
+    rough = wa.a;
+    envOcc = wb.b;
+    reflectionStrength = 0.65;
   }
 
   if (mat == 3) { // self-lit
@@ -411,7 +485,7 @@ void main() {
   vec4 r4 = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
   float a004 = min(r4.x * r4.x, exp2(-9.28 * ndv)) * r4.x + r4.y;
   vec2 AB = vec2(-1.04, 1.04) * a004 + r4.zw;
-  col += envColor(Rv, rough) * (F0 * AB.x + AB.y) * envOcc;
+  col += envColor(Rv, rough) * (F0 * AB.x + AB.y) * envOcc * reflectionStrength;
 
   col += emissive + albedo * selfLit;
   col = mix(G.fog.rgb, col, exp(-dist * G.fog.w));

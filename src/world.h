@@ -89,6 +89,7 @@ struct Debris {
   std::vector<DebrisPiece> pieces;
   float life = 1, maxLife = 1;
   float smoke = 0;
+  bool kestrelFinish = false;
 };
 
 struct Particle {

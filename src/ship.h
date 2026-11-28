@@ -64,6 +64,7 @@ struct ShipStats {
 };
 
 enum class ShipType { Kestrel, Freighter, Raider };
+enum class LandingGear { Stowed, Deployed };
 
 struct ShipDesign {
   const char* name;
@@ -84,7 +85,8 @@ struct Ship {
   Vec3 baseCom; // centre of mass of the undamaged ship; the engines are trimmed to thrust through it
   Vec3 glow;
 
-  void build(const Palette& pal, int w0, int w1, uint32_t seed, ShipType type = ShipType::Kestrel);
+  void build(const Palette& pal, int w0, int w1, uint32_t seed, ShipType type = ShipType::Kestrel,
+             LandingGear gear = LandingGear::Stowed);
   void recompute();
   // ray in ship-local space; returns the nearest part hit with 0 <= t <= tMax, or -1
   int raycast(const Vec3& o, const Vec3& d, float tMax, float& tHit, const int* ignore = nullptr, int nIgnore = 0) const;
@@ -93,7 +95,7 @@ struct Ship {
   int aliveCount() const;
 
  private:
-  void buildKestrel(const Palette& pal, int w0, int w1, uint32_t seed);
+  void buildKestrel(const Palette& pal, int w0, int w1, uint32_t seed, LandingGear gear);
 };
 
 const char* sideName(int sys);

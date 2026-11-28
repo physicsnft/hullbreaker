@@ -34,4 +34,4 @@ void renderHangar(FrameData& fd, const Ship& ship, const Ship* parked, float tim
 void renderShipModel(FrameData& fd, const Ship& ship, const Vec3& pos, const Quat& rot, float time, const float* engineOut = nullptr);
 void renderWorld(FrameData& fd, const World& w, const Camera& cam);
 void addInstance(FrameData& fd, bool additive, int mesh, const Mat4& m, Vec3 color, float emissive, int material, float damage, float seed, float intensity,
-                 Vec3 local = Vec3(), float useLocal = 0.0f);
+                 Vec3 local = Vec3(), float surfaceFlags = 0.0f);

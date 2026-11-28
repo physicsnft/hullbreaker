@@ -320,6 +320,7 @@ void World::fxExplosion(Vec3 pos, Vec3 vel, float size) {
 // =====================================================================================
 void World::spawnDebris(const ShipEntity& s, const std::vector<int>& idx, Vec3 dir, float speed) {
   Debris d;
+  d.kestrelFinish = s.ship.type == ShipType::Kestrel;
   float m = 0;
   Vec3 c;
   for (int i : idx) {

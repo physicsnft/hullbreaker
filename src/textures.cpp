@@ -205,30 +205,45 @@ void genHull(Layer& L, int S) {
       // grime: soft patches, a little along seams, and faint streaks carried along the hull
       float gr = fbmP(u, v, 5, 6, 33), streak = vnP(u * 160, v * 3, 160, 3, 44);
       float grime = clampf(smoothstepf(0.55f, 0.85f, gr) * 0.5f + nearDetail * 0.3f * gr + smoothstepf(0.72f, 0.97f, streak) * 0.25f * gr, 0.0f, 1.0f);
-      alb *= 1.0f - 0.17f * grime;
-      rough += 0.15f * grime;
+      // Matte dust, greasy streaks and a few darker drips from panel joints.
+      float dust = smoothstepf(0.38f, 0.74f, 0.74f * gr + 0.26f * gloss);
+      float grease = smoothstepf(0.52f, 0.83f, streak) * smoothstepf(0.36f, 0.64f, gr);
+      float drainage = vnP(u * 83.0f, v * 11.0f, 83, 11, 176);
+      float oil = smoothstepf(0.58f, 0.85f, drainage + 0.17f * nearDetail)
+                * smoothstepf(0.40f, 0.68f, mott);
+      alb = (alb * (1.0f - 0.34f * grime) + 0.10f * dust)
+            * (1.0f - 0.27f * grease) * (1.0f - 0.43f * oil);
+      rough += 0.21f * dust + 0.13f * grime - 0.22f * grease - 0.31f * oil;
       // chips: specks where the paint has gone, mostly around seams, hatches and fasteners
       float chipN = vnP(u * 620, v * 620, 620, 620, 55) * 0.55f + vnP(u * 210, v * 210, 210, 210, 56) * 0.45f;
       float zone = smoothstepf(0.40f, 0.67f, fbmP(u, v, 9, 4, 57));
       float th = 0.80f - 0.22f * nearDetail - 0.12f * zone;
       float chip = smoothstepf(th, th + 0.07f, chipN) * (0.25f + 0.75f * zone);
       float corrosion = fbmP(u, v, 13, 5, 178);
-      float rust = smoothstepf(0.62f, 0.79f, corrosion + 0.13f * nearDetail + 0.09f * grime);
-      rust *= smoothstepf(0.59f, 0.80f, corrosion + 0.16f * zone);
+      float rust = smoothstepf(0.73f, 0.88f, corrosion + 0.20f * nearDetail);
+      rust *= smoothstepf(0.65f, 0.81f, corrosion + 0.18f * zone);
       t.h += rust * (chipN - 0.64f) * 0.003f - chip * 0.00045f;
       rough = lerpf(rough, 0.89f, rust);
+      if (S >= 1024) {
+        float brush = vnP(u * 910.0f, v * 52.0f, 910, 52, 61) - 0.5f;
+        alb *= 1.0f + brush * 0.10f;
+        rough += brush * 0.11f;
+        t.h += brush * 0.00031f;
+      }
       t.h += (vnP(u * 1500, v * 1500, 1500, 1500, 58) - 0.5f) * 0.00005f + (fbmP(u, v, 3, 4, 59) - 0.5f) * 0.003f; // orange peel, sheet waviness
-      t.r = alb * lerpf(1.0f, 1.25f, red); t.g = alb * lerpf(1.0f, 0.22f, red); t.b = alb * lerpf(1.0f, 0.14f, red);
-      t.r = lerpf(t.r, 0.99f, rust);
+      t.r = alb * (1.0f + 0.08f * dust) * lerpf(1.0f, 1.25f, red);
+      t.g = alb * (1.0f - 0.09f * oil) * lerpf(1.0f, 0.22f, red);
+      t.b = alb * (1.0f - 0.12f * dust - 0.18f * oil) * lerpf(1.0f, 0.14f, red);
+      t.r = lerpf(t.r, 0.71f, rust);
       t.g = lerpf(t.g, 0.42f, rust);
-      t.b = lerpf(t.b, 0.25f, rust);
+      t.b = lerpf(t.b, 0.29f, rust);
       t.rough = clampf(rough, 0.08f, 1.0f);
       t.wear = clampf(std::max(chip, rust * 0.75f), 0.0f, 1.0f);
       t.ao = clampf(ao, 0.0f, 1.0f);
       L[(size_t)py * S + px] = t;
     }
   });
-  scratches(L, S, 185, 99, M, 0.67f);
+  scratches(L, S, 235, 99, M, 0.79f);
 }
 
 // ---------------------------------------------------------------- rock
@@ -291,6 +306,38 @@ void genIce(Layer& L, int S) {
   });
 }
 
+// Machined weapon parts. The smaller tile keeps tool marks, pits and heat tint
+// at the scale of fasteners and barrels under close inspection.
+void genWeapon(Layer& L, int S) {
+  constexpr float tileMetres = 1.5f;
+  parallelRows(S, [&](int py) {
+    for (int px = 0; px < S; ++px) {
+      float u = (px + 0.5f) / S, v = (py + 0.5f) / S;
+      float coarse = fbmP(u, v, 8, 4, 209);
+      float tool = vnP(u * 15.0f, v * 438.0f, 15, 438, 211);
+      float grain = vnP(u * 38.0f, v * 1120.0f, 38, 1120, 213);
+      float lap = vnP(u * 730.0f, v * 42.0f, 730, 42, 215);
+      float score = smoothstepf(0.67f, 0.90f, tool) * smoothstepf(0.32f, 0.69f, coarse);
+      float heat = smoothstepf(0.57f, 0.83f, vnP(u * 12.0f, v * 6.0f, 12, 6, 217));
+      float soot = smoothstepf(0.63f, 0.82f, coarse);
+      float grit = vnP(u * 690.0f, v * 690.0f, 690, 690, 221);
+      float pit = smoothstepf(0.78f, 0.96f, grit) * smoothstepf(0.46f, 0.68f, coarse);
+
+      Texel t;
+      t.h = 0.000042f * (grain - 0.5f) + 0.00012f * (lap - 0.5f) - 0.00025f * score - 0.00030f * pit;
+      float shade = (0.87f + 0.21f * coarse + 0.075f * (tool - 0.5f)) * (1.0f - 0.33f * soot);
+      t.r = shade * (1.0f + 0.09f * heat);
+      t.g = shade * (1.0f - 0.08f * heat);
+      t.b = shade * (1.0f - 0.24f * heat);
+      t.rough = clampf(0.33f + 0.18f * coarse - 0.18f * score + 0.29f * soot + 0.13f * pit, 0.12f, 0.95f);
+      t.wear = std::max(score * 0.77f, pit * 0.71f);
+      t.ao = 1.0f - 0.20f * pit - 0.15f * soot;
+      L[(size_t)py * S + px] = t;
+    }
+  });
+  scratches(L, S, 210, 223, tileMetres, 0.21f);
+}
+
 // ---------------------------------------------------------------- station plating (4 m tile)
 void genIndustrial(Layer& L, int S) {
   const float M = 4.0f;
@@ -328,14 +375,139 @@ void genIndustrial(Layer& L, int S) {
   scratches(L, S, 160, 69, M, 0.9f);
 }
 
+// One map for the entire 100 by 140 metre deck. Each strip has its own sequence
+// of slab joints, so door tracks and local traffic weathering never repeat.
+void genHangarDeck(Layer& L, int S) {
+  constexpr float stripEdges[] = {-50, -39, -27, -17, -7, 6, 17, 29, 40, 50};
+  constexpr int stripCount = sizeof(stripEdges) / sizeof(stripEdges[0]) - 1;
+  std::vector<float> joints[stripCount];
+  struct Spill { float x, z, radiusX, radiusZ, strength; };
+  constexpr Spill spills[] = {
+      {3.5f, 6.0f, 4.1f, 2.8f, 0.88f}, {7.2f, 8.1f, 2.3f, 3.5f, 0.82f},
+      {-9.45f, 7.0f, 2.15f, 2.8f, 0.60f}, {-14.8f, -5.9f, 4.3f, 2.7f, 0.81f},
+      {31.7f, 10.6f, 5.4f, 3.2f, 0.91f}, {-29.4f, -19.5f, 3.4f, 6.8f, 0.63f},
+      {-9.0f, -17.3f, 6.2f, 5.2f, 0.50f}, {18.0f, -11.0f, 5.7f, 5.1f, 0.69f}};
+  Rng layout(471);
+  for (auto& strip : joints) {
+    strip.push_back(-90.0f);
+    while (strip.back() < 50.0f)
+      strip.push_back(std::min(50.0f, strip.back() + layout.range(6.6f, 15.3f)));
+  }
+
+  parallelRows(S, [&](int py) {
+    float v = (py + 0.5f) / S, z = -90.0f + v * 140.0f;
+    int slab[stripCount];
+    for (int i = 0; i < stripCount; ++i)
+      slab[i] = int(std::upper_bound(joints[i].begin(), joints[i].end(), z) - joints[i].begin()) - 1;
+    int strip = 0;
+    for (int px = 0; px < S; ++px) {
+      float u = (px + 0.5f) / S, x = -50.0f + u * 100.0f;
+      while (x >= stripEdges[strip + 1]) ++strip;
+      int panel = slab[strip];
+      float dx = std::min(x - stripEdges[strip], stripEdges[strip + 1] - x);
+      float dz = std::min(z - joints[strip][panel], joints[strip][panel + 1] - z);
+      float radius = std::hypot(x, z);
+      float pad = 1.0f - smoothstepf(13.95f, 14.27f, radius);
+      float deckJoint = std::min(dx, dz);
+      float padJoint = std::min(std::fabs(radius - 12.95f),
+                                std::min(std::fabs(std::fabs(x) - 4.85f), std::fabs(z + 3.8f)));
+      float distanceToJoint = lerpf(deckJoint, padJoint, pad);
+      float seam = 1.0f - smoothstepf(0.019f, 0.068f, distanceToJoint);
+      float bevel = 1.0f - smoothstepf(0.052f, 0.19f, distanceToJoint);
+      float grit = vnP(u * 1400.0f, v * 1850.0f, 1400, 1850, 485);
+      float patches = fbmP(u, v, 13, 5, 487);
+      float abrasion = smoothstepf(0.40f, 0.71f, vnP(u * 79.0f, v * 24.0f, 79, 24, 483))
+                       * smoothstepf(0.33f, 0.64f, patches);
+      float stains = smoothstepf(0.56f, 0.82f, fbmP(u, v, 22, 4, 489));
+      float trace = std::min(std::fabs(x - 27.7f - 1.3f * std::sin(z * 0.044f)), std::fabs(x + 29.5f + z * 0.024f));
+      float rubber = (1.0f - smoothstepf(0.58f, 1.19f, trace)) * smoothstepf(0.29f, 0.64f, patches);
+      float workingArea = 1.0f - smoothstepf(11.0f, 23.0f, std::hypot(x, z * 0.85f));
+      float ink = 0, tide = 0;
+      float edgeGrain = vnP(u * 337.0f, v * 299.0f, 337, 299, 497);
+      for (const Spill& spill : spills) {
+        float distance = sqr((x - spill.x) / spill.radiusX) + sqr((z - spill.z) / spill.radiusZ);
+        if (distance > 1.45f) continue;
+        distance += 0.84f * (patches - 0.5f) + 0.24f * (edgeGrain - 0.5f);
+        ink = std::max(ink, spill.strength * (1.0f - smoothstepf(0.42f, 1.05f, distance)));
+        tide = std::max(tide, spill.strength * (1.0f - smoothstepf(0.055f, 0.18f, std::fabs(distance - 0.91f))));
+      }
+      float traffic = vnP(u * 31.0f, v * 72.0f, 31, 72, 495);
+      float dirtyPatch = smoothstepf(0.44f, 0.73f, 0.63f * patches + 0.37f * traffic);
+      float intensity = (0.68f + 0.36f * h01(strip, panel, 491) + 0.25f * patches + 0.13f * (grit - 0.5f) + 0.17f * abrasion)
+                        * (1.0f - 0.58f * seam - 0.095f * bevel)
+                        * (1.0f - 0.30f * rubber - 0.27f * stains - 0.22f * dirtyPatch)
+                        * (1.0f - 0.70f * ink - 0.19f * tide);
+      Texel t;
+      t.r = intensity * (0.95f + 0.16f * dirtyPatch + 0.16f * tide);
+      t.g = intensity * (0.99f - 0.09f * ink);
+      t.b = intensity * (1.065f - 0.25f * dirtyPatch - 0.26f * tide);
+      t.h = -0.028f * seam - 0.005f * bevel + 0.014f * (patches - 0.5f) + 0.006f * (grit - 0.5f) - 0.003f * abrasion;
+      t.rough = clampf(0.82f + 0.14f * (patches - 0.5f) + 0.10f * seam - 0.14f * rubber
+                       - 0.07f * stains - 0.32f * ink + 0.09f * tide, 0.47f, 0.97f);
+      t.wear = clampf(0.52f * patches + 0.26f * workingArea + 0.24f * grit - 0.35f * ink, 0.0f, 1.0f);
+      t.ao = 1.0f - 0.48f * seam - 0.12f * bevel - 0.07f * dirtyPatch;
+      L[(size_t)py * S + px] = t;
+    }
+  });
+}
+
+// Four individually weathered wall faces share an atlas. Per-level sections use
+// differently spaced seams, vertical runoff and localized refinishing patches.
+void genHangarWalls(Layer& L, int S) {
+  parallelRows(S, [&](int py) {
+    float v = (py + 0.5f) / S, y = (v * 2.0f - std::floor(v * 2.0f)) * 38.0f;
+    for (int px = 0; px < S; ++px) {
+      float u = (px + 0.5f) / S;
+      int face = (px >= S / 2 ? 1 : 0) + (py >= S / 2 ? 2 : 0);
+      float span = face < 2 ? 120.0f : 98.0f;
+      float x = (u * 2.0f - std::floor(u * 2.0f)) * span;
+      int course = y < 3.9f ? 0 : y < 10.2f ? 1 : y < 20.2f ? 2 : y < 29.0f ? 3 : 4;
+      float pitch = 8.6f + 1.48f * course + 0.64f * face;
+      float offset = (course * 1.78f + face * 3.25f);
+      int section = (int)std::floor((x + offset) / pitch);
+      float local = x + offset - section * pitch;
+      float horizontal = std::min(std::fabs(y - 3.9f), std::min(std::fabs(y - 10.2f), std::min(std::fabs(y - 20.2f), std::fabs(y - 29.0f))));
+      float joint = std::min(horizontal, std::min(local, pitch - local));
+      float seam = 1.0f - smoothstepf(0.025f, 0.105f, joint);
+      float flange = 1.0f - smoothstepf(0.13f, 0.29f, joint);
+      float field = fbmP(u, v, 11, 5, 508);
+      float run = vnP(u * 177.0f, v * 7.0f, 177, 7, 510);
+      float leak = vnP(u * 24.0f, v * 5.0f, 24, 5, 517);
+      float runStart = 7.9f + 12.4f * h01(section, face, 522);
+      float drip = smoothstepf(0.48f, 0.84f, 0.66f * leak + 0.34f * run)
+                 * (1.0f - smoothstepf(runStart - 0.34f, runStart, y))
+                 * smoothstepf(runStart - 8.3f, runStart - 1.1f, y);
+      float dust = smoothstepf(0.41f, 0.74f, fbmP(u, v, 21, 4, 519));
+      float apron = 1.7f + 3.8f * vnP(u * 32.0f, v * 2.0f, 32, 2, 521);
+      float film = (1.0f - smoothstepf(0.35f, apron, y)) * smoothstepf(0.25f, 0.73f, leak + 0.24f * dust);
+      float repairs = smoothstepf(0.67f, 0.82f, fbmP(u, v, 17, 4, 512));
+      float grain = vnP(u * 1380.0f, v * 820.0f, 1380, 820, 514) - 0.5f;
+      float panel = h01(section, course, 520 + face);
+      float value = (0.65f + 0.49f * panel + 0.33f * (field - 0.5f) + 0.13f * grain)
+                    * (1.0f - 0.61f * seam - 0.70f * drip - 0.58f * film - 0.17f * dust) + 0.32f * repairs;
+      Texel t;
+      t.r = value * (0.89f + 0.38f * drip + 0.22f * film + 0.12f * panel);
+      t.g = value * (1.0f - 0.10f * drip + 0.07f * dust);
+      t.b = value * (1.075f - 0.48f * drip - 0.32f * film + 0.10f * repairs);
+      t.h = -0.041f * seam - 0.009f * flange + grain * 0.005f;
+      t.rough = clampf(0.74f + 0.18f * film + 0.13f * seam + 0.11f * (field - 0.5f), 0.6f, 0.97f);
+      t.wear = std::max(drip, repairs);
+      t.ao = 1.0f - 0.53f * seam - 0.12f * flange;
+      L[(size_t)py * S + px] = t;
+    }
+  });
+}
+
 // Pack one layer: normals come from the height field's wrapped central differences.
-void encode(const Layer& L, int S, float tileMetres, uint8_t* A, uint8_t* B) {
-  const float inv = (float)S / (2.0f * tileMetres);
+void encode(const Layer& L, int S, float metresU, float metresV, bool tileable, uint8_t* A, uint8_t* B) {
+  const float invX = (float)S / (2.0f * metresU);
+  const float invY = (float)S / (2.0f * metresV);
+  auto edge = [&](int i) { return tileable ? wrapi(i, S) : std::clamp(i, 0, S - 1); };
   parallelRows(S, [&](int y) {
     for (int x = 0; x < S; ++x) {
       const Texel& t = L[(size_t)y * S + x];
-      float hx = (L[(size_t)y * S + wrapi(x + 1, S)].h - L[(size_t)y * S + wrapi(x - 1, S)].h) * inv;
-      float hy = (L[(size_t)wrapi(y + 1, S) * S + x].h - L[(size_t)wrapi(y - 1, S) * S + x].h) * inv;
+      float hx = (L[(size_t)y * S + edge(x + 1)].h - L[(size_t)y * S + edge(x - 1)].h) * invX;
+      float hy = (L[(size_t)edge(y + 1) * S + x].h - L[(size_t)edge(y - 1) * S + x].h) * invY;
       float l = 1.0f / std::sqrt(hx * hx + hy * hy + 1.0f);
       size_t o = ((size_t)y * S + x) * 4;
       auto q = [](float f) { return (uint8_t)(clampf(f, 0.0f, 1.0f) * 255.0f + 0.5f); };
@@ -362,26 +534,38 @@ void downsample(const std::vector<uint8_t>& src, int w, int layers, std::vector<
 
 } // namespace
 
-void buildTextures(int size, TextureSet& out) {
+void buildTextures(int size, TextureGroup group, TextureSet& out) {
+  struct Surface { const char* name; float metresU, metresV; bool tileable; void (*generate)(Layer&, int); };
+  static constexpr Surface environment[] = {{"rock", 1.0f, 1.0f, true, genRock}, {"ice", 1.0f, 1.0f, true, genIce},
+                                            {"industrial", 4.0f, 4.0f, true, genIndustrial}};
+  static constexpr Surface highResolution[] = {{"hull", 6.0f, 6.0f, true, genHull}, {"weapon", 1.5f, 1.5f, true, genWeapon},
+                                               {"hangar_deck", 100.0f, 140.0f, false, genHangarDeck},
+                                               {"hangar_walls", 240.0f, 76.0f, false, genHangarWalls}};
+  const auto* surfaces = group == TextureGroup::HighResolution ? highResolution : environment;
+  int layers = group == TextureGroup::HighResolution ? std::size(highResolution) : std::size(environment);
+  int limit = group == TextureGroup::HighResolution ? kDefaultShipTextureSize : kMaxEnvironmentTextureSize;
   int S = 256;
-  while (S * 2 <= size && S < 4096) S *= 2;
+  while (S * 2 <= size && S < limit) S *= 2;
+  out = TextureSet{};
   out.size = S;
-  out.layers = TEX_LAYERS;
-  out.mipsA.assign(1, std::vector<uint8_t>((size_t)TEX_LAYERS * S * S * 4));
-  out.mipsB.assign(1, std::vector<uint8_t>((size_t)TEX_LAYERS * S * S * 4));
-  static const float tile[TEX_LAYERS] = {6.0f, 1.0f, 1.0f, 4.0f};
-  for (int l = 0; l < TEX_LAYERS; ++l) {
+  size_t stride = (size_t)S * S * 4;
+  out.mipsA.emplace_back(stride * layers);
+  out.mipsB.emplace_back(stride * layers);
+  // Reuse one working layer and release it before allocating the mip chains.
+  {
     Layer L((size_t)S * S);
-    if (l == TEX_HULL) genHull(L, S);
-    else if (l == TEX_ROCK) genRock(L, S);
-    else if (l == TEX_ICE) genIce(L, S);
-    else genIndustrial(L, S);
-    encode(L, S, tile[l], out.mipsA[0].data() + (size_t)l * S * S * 4, out.mipsB[0].data() + (size_t)l * S * S * 4);
+    for (int l = 0; l < layers; ++l) {
+      const Surface& surface = surfaces[l];
+      out.layerNames.push_back(surface.name);
+      surface.generate(L, S);
+      encode(L, S, surface.metresU, surface.metresV, surface.tileable, out.mipsA[0].data() + l * stride, out.mipsB[0].data() + l * stride);
+    }
   }
   for (int w = S; w > 1; w /= 2) {
-    out.mipsA.emplace_back(); out.mipsB.emplace_back();
-    downsample(out.mipsA[out.mipsA.size() - 2], w, TEX_LAYERS, out.mipsA.back());
-    downsample(out.mipsB[out.mipsB.size() - 2], w, TEX_LAYERS, out.mipsB.back());
+    out.mipsA.emplace_back();
+    out.mipsB.emplace_back();
+    downsample(out.mipsA[out.mipsA.size() - 2], w, layers, out.mipsA.back());
+    downsample(out.mipsB[out.mipsB.size() - 2], w, layers, out.mipsB.back());
   }
   out.mipCount = (int)out.mipsA.size();
 }

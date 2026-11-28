@@ -6,18 +6,15 @@
 #include <cstdint>
 #include <vector>
 
-enum TexLayer {
-  TEX_HULL = 0,   // ship plating: panels, seams, rivets, hatches, scratches, grime. One tile = 6 m
-  TEX_ROCK,       // asteroid surface: ridges, craters, grain
-  TEX_ICE,        // fractured ice with frost
-  TEX_INDUSTRIAL, // station plating: seams, bolts, scuffs, stains. One tile = 4 m
-  TEX_LAYERS
-};
+enum class TextureGroup { Environment, HighResolution };
+constexpr int kDefaultShipTextureSize = 4096;
+constexpr int kMaxEnvironmentTextureSize = 2048;
 
 struct TextureSet {
-  int size = 0, layers = TEX_LAYERS, mipCount = 0;
+  int size = 0, mipCount = 0;
+  std::vector<const char*> layerNames;
   // mips[m] holds all layers of level m back to back: layers * (size >> m)^2 * 4 bytes
   std::vector<std::vector<uint8_t>> mipsA, mipsB;
 };
 
-void buildTextures(int size, TextureSet& out);
+void buildTextures(int size, TextureGroup group, TextureSet& out);

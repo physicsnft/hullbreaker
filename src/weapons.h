@@ -29,7 +29,7 @@ inline const WeaponDef WEAPONS[W_COUNT] = {
     {"PULSE LASER", false, 9.0f, 0.125f, 1500.0f, 0.004f, 1.6f, 0.02f, 0.0f, 1.0f, 1.0f, 1.5f, 0, false, Vec3(1.0f, 0.22f, 0.16f),
      "Rapid energy bolts. Accurate and fast, but every shot drains the reactor."},
     {"VULCAN GATLING", false, 5.5f, 0.06f, 1150.0f, 0.014f, 0.0f, 0.35f, 0.0f, 0.6f, 1.25f, 1.5f, 0, false, Vec3(1.0f, 0.78f, 0.3f),
-     "Four-barrel autocannon. Shreds plating, weak against shields. Loses fire rate with every barrel shot off."},
+     "Six-barrel autocannon. Shreds plating, weak against shields. Loses fire rate with every barrel shot off."},
     {"ION BLASTER", false, 8.0f, 0.2f, 950.0f, 0.006f, 2.2f, 0.01f, 0.0f, 3.0f, 0.5f, 1.9f, 0, false, Vec3(0.3f, 0.65f, 1.0f),
      "Ion bolts collapse shields in moments but barely scratch armour."},
     {"RAILGUN", true, 120.0f, 1.9f, 4200.0f, 0.0008f, 14.0f, 6.0f, 0.0f, 1.0f, 1.0f, 0.9f, 3, false, Vec3(0.75f, 0.88f, 1.0f),

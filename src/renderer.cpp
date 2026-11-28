@@ -1,5 +1,4 @@
 #include "renderer.h"
-#include "textures.h"
 
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
@@ -484,19 +483,19 @@ void Renderer::createFramebuffers() {
 }
 
 void Renderer::createDescriptors() {
-  VkDescriptorSetLayoutBinding b[3]{};
+  VkDescriptorSetLayoutBinding b[1 + kSurfaceImages]{};
   b[0].binding = 0;
   b[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
   b[0].descriptorCount = 1;
   b[0].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-  for (int i = 1; i < 3; ++i) {
+  for (int i = 1; i <= kSurfaceImages; ++i) {
     b[i].binding = (uint32_t)i;
     b[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     b[i].descriptorCount = 1;
     b[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
   }
   VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  li.bindingCount = 3;
+  li.bindingCount = 1 + kSurfaceImages;
   li.pBindings = b;
   check(vkCreateDescriptorSetLayout(dev_, &li, nullptr, &setLayout_), "descriptor set layout");
 
@@ -505,7 +504,7 @@ void Renderer::createDescriptors() {
   pl.pSetLayouts = &setLayout_;
   check(vkCreatePipelineLayout(dev_, &pl, nullptr, &pipeLayout_), "pipeline layout");
 
-  VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFrames}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFrames * 2}};
+  VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFrames}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFrames * kSurfaceImages}};
   VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
   pi.maxSets = kFrames;
   pi.poolSizeCount = 2;
@@ -670,12 +669,31 @@ void Renderer::createMeshBuffers() {
   destroyBuffer(stageI);
 }
 
-// Generate the surface textures and upload them, with full mip chains, as two 2D array images.
+// Upload separate environment and ship texture arrays, each with a full mip chain.
 void Renderer::createTextures() {
   auto t0 = std::chrono::steady_clock::now();
   TextureSet ts;
-  buildTextures(opts_.textureSize, ts);
+  VkPhysicalDeviceProperties properties{};
+  vkGetPhysicalDeviceProperties(phys_, &properties);
+  int size = std::min(opts_.textureSize, (int)properties.limits.maxImageDimension2D);
+  buildTextures(size, TextureGroup::Environment, ts);
+  environmentTexSize_ = ts.size;
+  uploadTextures(ts, tex_);
+  buildTextures(size, TextureGroup::HighResolution, ts);
   texSize_ = ts.size;
+  uploadTextures(ts, tex_ + 2);
+  VkSamplerCreateInfo sc{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+  sc.magFilter = sc.minFilter = VK_FILTER_LINEAR;
+  sc.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+  sc.addressModeU = sc.addressModeV = sc.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+  sc.anisotropyEnable = aniso_ ? VK_TRUE : VK_FALSE;
+  sc.maxAnisotropy = aniso_ ? maxAniso_ : 1.0f;
+  sc.maxLod = (float)ts.mipCount;
+  check(vkCreateSampler(dev_, &sc, nullptr, &sampler_), "vkCreateSampler");
+  texSeconds_ = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+}
+
+void Renderer::uploadTextures(const TextureSet& ts, Image* images) {
   const VkMemoryPropertyFlags host = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
   for (int t = 0; t < 2; ++t) {
     const auto& mips = t == 0 ? ts.mipsA : ts.mipsB;
@@ -684,26 +702,26 @@ void Renderer::createTextures() {
     ii.format = VK_FORMAT_R8G8B8A8_UNORM;
     ii.extent = {(uint32_t)ts.size, (uint32_t)ts.size, 1};
     ii.mipLevels = (uint32_t)ts.mipCount;
-    ii.arrayLayers = (uint32_t)ts.layers;
+    ii.arrayLayers = (uint32_t)ts.layerNames.size();
     ii.samples = VK_SAMPLE_COUNT_1_BIT;
     ii.tiling = VK_IMAGE_TILING_OPTIMAL;
     ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    check(vkCreateImage(dev_, &ii, nullptr, &tex_[t].img), "vkCreateImage(texture)");
+    check(vkCreateImage(dev_, &ii, nullptr, &images[t].img), "vkCreateImage(texture)");
     VkMemoryRequirements mr;
-    vkGetImageMemoryRequirements(dev_, tex_[t].img, &mr);
+    vkGetImageMemoryRequirements(dev_, images[t].img, &mr);
     VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     ai.allocationSize = mr.size;
     ai.memoryTypeIndex = findMemoryType(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    check(vkAllocateMemory(dev_, &ai, nullptr, &tex_[t].mem), "vkAllocateMemory(texture)");
-    check(vkBindImageMemory(dev_, tex_[t].img, tex_[t].mem, 0), "vkBindImageMemory(texture)");
+    check(vkAllocateMemory(dev_, &ai, nullptr, &images[t].mem), "vkAllocateMemory(texture)");
+    check(vkBindImageMemory(dev_, images[t].img, images[t].mem, 0), "vkBindImageMemory(texture)");
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-    vi.image = tex_[t].img;
+    vi.image = images[t].img;
     vi.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
     vi.format = ii.format;
     vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, ii.mipLevels, 0, ii.arrayLayers};
-    check(vkCreateImageView(dev_, &vi, nullptr, &tex_[t].view), "vkCreateImageView(texture)");
+    check(vkCreateImageView(dev_, &vi, nullptr, &images[t].view), "vkCreateImageView(texture)");
 
     VkDeviceSize total = 0;
     for (auto& m : mips) total += m.size();
@@ -730,14 +748,14 @@ void Renderer::createTextures() {
     vkBeginCommandBuffer(cmd, &bi);
     VkImageMemoryBarrier bar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     bar.srcQueueFamilyIndex = bar.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    bar.image = tex_[t].img;
+    bar.image = images[t].img;
     bar.subresourceRange = vi.subresourceRange;
     bar.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     bar.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     bar.srcAccessMask = 0;
     bar.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &bar);
-    vkCmdCopyBufferToImage(cmd, stage.buf, tex_[t].img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, (uint32_t)regions.size(), regions.data());
+    vkCmdCopyBufferToImage(cmd, stage.buf, images[t].img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, (uint32_t)regions.size(), regions.data());
     bar.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     bar.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     bar.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -752,15 +770,6 @@ void Renderer::createTextures() {
     vkFreeCommandBuffers(dev_, cmdPool_, 1, &cmd);
     destroyBuffer(stage);
   }
-  VkSamplerCreateInfo sc{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-  sc.magFilter = sc.minFilter = VK_FILTER_LINEAR;
-  sc.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
-  sc.addressModeU = sc.addressModeV = sc.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-  sc.anisotropyEnable = aniso_ ? VK_TRUE : VK_FALSE;
-  sc.maxAnisotropy = aniso_ ? maxAniso_ : 1.0f;
-  sc.maxLod = (float)ts.mipCount;
-  check(vkCreateSampler(dev_, &sc, nullptr, &sampler_), "vkCreateSampler");
-  texSeconds_ = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 }
 
 void Renderer::createFrameResources() {
@@ -794,15 +803,18 @@ void Renderer::createFrameResources() {
     w.descriptorCount = 1;
     w.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     w.pBufferInfo = &bi;
-    VkDescriptorImageInfo ii[2] = {{sampler_, tex_[0].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, {sampler_, tex_[1].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
-    VkWriteDescriptorSet ws[3] = {w, w, w};
-    for (int i = 0; i < 2; ++i) {
+    VkDescriptorImageInfo ii[kSurfaceImages]{};
+    VkWriteDescriptorSet ws[1 + kSurfaceImages]{};
+    ws[0] = w;
+    for (int i = 0; i < kSurfaceImages; ++i) {
+      ii[i] = {sampler_, tex_[i].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+      ws[i + 1] = w;
       ws[i + 1].dstBinding = (uint32_t)(i + 1);
       ws[i + 1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
       ws[i + 1].pBufferInfo = nullptr;
       ws[i + 1].pImageInfo = &ii[i];
     }
-    vkUpdateDescriptorSets(dev_, 3, ws, 0, nullptr);
+    vkUpdateDescriptorSets(dev_, 1 + kSurfaceImages, ws, 0, nullptr);
   }
 }
 
@@ -935,8 +947,7 @@ void Renderer::shutdown() {
     destroyBuffer(meshVB_);
     destroyBuffer(meshIB_);
     if (sampler_) vkDestroySampler(dev_, sampler_, nullptr);
-    destroyImage(tex_[0]);
-    destroyImage(tex_[1]);
+    for (auto& image : tex_) destroyImage(image);
     for (VkPipeline p : {skyPipe_, meshPipe_, addPipe_, particlePipe_, uiPipe_})
       if (p) vkDestroyPipeline(dev_, p, nullptr);
     if (descPool_) vkDestroyDescriptorPool(dev_, descPool_, nullptr);
