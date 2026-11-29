@@ -133,19 +133,23 @@ void World::addAsteroid(Rng& r, Vec3 pos, float radius, int kind) {
   a.seed = r.uniform();
   int v = r.irange(0, AST_VARIANTS - 1);
   float density = 2600;
-  if (kind == 2) { // ice crystal
-    a.mesh = a.meshLo = M_CRYSTAL;
-    float len = radius * 3.2f;
-    a.scale = Vec3(len * r.range(0.7f, 1.0f), len * r.range(1.3f, 2.0f), len * r.range(0.7f, 1.0f));
+  if (kind == 1 || kind == 2) { // slabs and compact chunks of broken ice
+    a.mesh = M_ICE0 + v;
+    a.meshLo = M_ICELO0 + v;
+    float size = radius / g_meshRadius[a.mesh];
+    a.scale = kind == 2 ? Vec3(size * 1.27f, size * 0.72f, size * 0.93f) : Vec3(size);
     a.radius = radius;
     a.material = MAT_ICE;
-    a.color = lerpv(Vec3(0.45f, 0.7f, 0.95f), Vec3(0.7f, 0.9f, 1.0f), r.uniform());
+    a.color = lerpv(Vec3(0.36f, 0.66f, 0.92f), Vec3(0.69f, 0.88f, 1.0f), r.uniform());
     density = 900;
-  } else if (kind == 3) { // wreckage
-    static const int meshes[] = {M_BOX, M_BOX, M_PRISM, M_CYL, M_TAPER, M_WING_R, M_WEDGE};
-    a.mesh = a.meshLo = meshes[r.irange(0, 6)];
-    float s = radius * 2.0f;
-    a.scale = Vec3(s * r.range(0.45f, 1.0f), s * r.range(0.3f, 0.8f), s * r.range(0.6f, 1.0f));
+  } else if (kind == 3) { // recognisable hull, engine and wing sections
+    static const int meshes[] = {M_S_FREIGHTER_BRIDGE, M_S_ENGINE_JACKET, M_WING_R};
+    a.mesh = a.meshLo = meshes[r.irange(0, 2)];
+    float size = radius * 1.7f;
+    float width = r.range(0.68f, 0.95f), height = r.range(0.62f, 0.88f), depth = r.range(0.9f, 1.15f);
+    if (a.mesh == M_WING_R) { width *= 1.18f; height *= 0.46f; }
+    if (a.mesh == M_S_ENGINE_JACKET) { width *= 0.78f; height *= 0.85f; }
+    a.scale = Vec3(size * width, size * height, size * depth);
     a.radius = radius * 0.85f;
     a.material = MAT_HULL;
     a.color = lerpv(Vec3(0.22f, 0.24f, 0.26f), Vec3(0.4f, 0.3f, 0.2f), r.uniform());
@@ -156,19 +160,76 @@ void World::addAsteroid(Rng& r, Vec3 pos, float radius, int kind) {
     a.meshLo = M_ASTLO0 + v;
     a.scale = Vec3(radius / g_meshRadius[a.mesh]);
     a.radius = radius;
-    if (kind == 1) {
-      a.material = MAT_ICE;
-      a.color = lerpv(Vec3(0.4f, 0.6f, 0.8f), Vec3(0.75f, 0.85f, 0.95f), r.uniform());
-    } else {
-      a.material = MAT_ROCK;
-      Vec3 base = sector.type == SEC_STAR ? Vec3(0.28f, 0.2f, 0.17f) : (sector.type == SEC_GRAVEYARD ? Vec3(0.3f, 0.32f, 0.28f) : Vec3(0.42f, 0.38f, 0.34f));
-      a.color = base * r.range(0.7f, 1.3f) + Vec3(r.range(-0.03f, 0.03f), 0, r.range(-0.03f, 0.03f));
-    }
+    a.material = MAT_ROCK;
+    Vec3 base = sector.type == SEC_STAR ? Vec3(0.28f, 0.2f, 0.17f) : Vec3(0.42f, 0.38f, 0.34f);
+    a.color = base * r.range(0.7f, 1.3f) + Vec3(r.range(-0.03f, 0.03f), 0, r.range(-0.03f, 0.03f));
   }
   a.mass = 4.19f * radius * radius * radius * density;
   // strength grows with size, but less than mass does: big rocks are riddled with flaws
   a.hp = a.maxHp = (kind == 3 ? 3.0f : (kind == 0 ? 6.0f : 4.5f)) * std::pow(radius, 1.5f);
   asteroids.push_back(a);
+}
+
+void World::addDerelict(Rng& r, Vec3 pos, ShipType type, int missingSide, Quat rot) {
+  const bool cargo = type == ShipType::Freighter;
+  const float size = cargo ? 5.2f : 3.8f;
+  const Palette aged{
+    Vec3(0.28f, 0.30f, 0.30f), Vec3(0.37f, 0.38f, 0.32f), Vec3(0.64f, 0.33f, 0.10f),
+    Vec3(0.08f, 0.09f, 0.09f), Vec3(0.17f, 0.23f, 0.24f), Vec3(0.09f)
+  };
+  Ship donor;
+  donor.build(aged, W_PULSE, W_RAIL, r.next(), type);
+
+  Asteroid wreck;
+  wreck.pos = pos;
+  wreck.rot = rot;
+  wreck.vel = r.unit() * r.range(0.15f, 1.2f);
+  wreck.angVel = r.unit() * r.range(0.015f, 0.045f);
+  wreck.material = MAT_HULL;
+  wreck.color = aged.hull;
+  wreck.damage = 0.72f;
+  wreck.seed = r.uniform();
+  float extent = 0.0f;
+  auto keepPiece = [&](int mesh, Vec3 p, Quat q, Vec3 dimensions, Vec3 color, int material, float seed, float wear) {
+    wreck.derelict.push_back({mesh, p * size, q, dimensions * size, color, material, seed, wear, 0.0f});
+    extent = std::max(extent, length(p) + length(dimensions) * 0.5f);
+  };
+  for (Part& p : donor.parts) {
+    // Parts are added after their parent, so an absent mount also removes its attachments.
+    const bool missingEngine = p.sys == missingSide && p.role == Role::EngineCore;
+    const bool missingWing = !cargo && p.sys == missingSide && p.role == Role::Wing && p.mesh == M_S_WING0 + missingSide;
+    const bool missingCargo = cargo && p.name == "CARGO POD 2";
+    if (missingEngine || missingWing || missingCargo || p.role == Role::CannonMount ||
+        (p.parent >= 0 && !donor.parts[p.parent].alive)) {
+      p.alive = false;
+      continue;
+    }
+    if (p.internal || p.role == Role::Light) continue;
+    const bool unlit = p.material == MAT_EMISSIVE;
+    keepPiece(p.mesh, p.pos, p.rot, p.scale, unlit ? aged.dark : p.color,
+              unlit ? MAT_HULL : p.material, p.seed, r.range(0.43f, 0.86f));
+  }
+
+  // Exposed conduits end at varied lengths where the engine tore away from its pylon.
+  float side = missingSide == 0 ? -1.0f : 1.0f;
+  for (int i = 0; i < 3; ++i) {
+    float z = (cargo ? 8.36f : 5.92f) + i * 0.13f;
+    Vec3 p(side * ((cargo ? 2.6f : 1.67f) + i * 0.27f), 0.04f + i * 0.18f, z);
+    keepPiece(M_TUBE, p, fromEuler(0.10f * i, 0.18f * side, 0),
+              Vec3(0.24f, 0.24f, 0.65f + 0.21f * i), i == 1 ? aged.accent : aged.dark,
+              MAT_ALLOY, r.uniform(), 0.8f);
+  }
+  if (!cargo) {
+    for (int i = 0; i < 3; ++i) {
+      Vec3 p(side * (1.95f + i * 0.09f), -0.19f, -0.28f + i * 0.84f);
+      keepPiece(M_SQPRISM, p, fromEuler(0, side * (0.08f + i * 0.06f), 0),
+                Vec3(0.74f + i * 0.16f, 0.19f, 0.26f), aged.dark, MAT_ALLOY, r.uniform(), 0.85f);
+    }
+  }
+  wreck.radius = extent * size * 0.84f;
+  wreck.mass = donor.baseMass * size * size * size;
+  wreck.hp = wreck.maxHp = 4.5f * std::pow(wreck.radius, 1.5f);
+  asteroids.push_back(std::move(wreck));
 }
 
 void World::populate(Rng& r) {
@@ -212,10 +273,23 @@ void World::populate(Rng& r) {
       place(90, 2, 5, 40, 2.2f, 0, Vec3(), 1500);
       place(80, 1, 5, 70, 3.0f, 0, Vec3(), 1600);
       break;
-    default:
+    case SEC_GRAVEYARD:
+      // Put the intact silhouettes on opposite sides of the approach, clear of the spawn.
+      addDerelict(r, Vec3(-128, -20, -245) + r.inSphere() * 14.0f, ShipType::Kestrel, 0,
+                  fromEuler(0.95f, 0.63f, -0.25f));
+      addDerelict(r, Vec3(153, -25, -310) + r.inSphere() * 18.0f, ShipType::Freighter, 1,
+                  fromEuler(0.88f, -0.78f, 0.24f));
+      for (int i = 0; i < 3; ++i) {
+        Vec3 p = r.inSphere() * 1400.0f;
+        if (clear(p, 76.0f))
+          addDerelict(r, p, i % 2 == 0 ? ShipType::Freighter : ShipType::Kestrel, i % 2,
+                      fromEuler(r.range(-0.85f, 0.85f), r.range(-PI, PI), r.range(-PI, PI)));
+      }
       for (int c = 0; c < 5; ++c) place(22, 3, 5, 38, 1.6f, 2, r.inSphere() * 1700.0f, 320);
       place(40, 3, 4, 20, 2.0f, 1, Vec3(), 2300);
-      place(60, 0, 6, 70, 3.0f, 1, Vec3(), 2400);
+      place(12, 3, 35, 76, 1.3f, 1, Vec3(), 1900);
+      break;
+    default:
       break;
   }
 }
@@ -504,7 +578,7 @@ void World::damageAsteroid(size_t idx, float dmg, Vec3 hitPos, Vec3 dir) {
         for (int i = 0; i < chips && debris.size() < 240; ++i) {
           Debris d;
           float s = rng.range(0.5f, 1.6f) * (dmg > 50 ? 1.4f : 1.0f);
-          int mesh = a.mesh == M_CRYSTAL ? M_CRYSTAL : (wreck ? M_BOX : M_ASTLO0 + rng.irange(0, AST_VARIANTS - 1));
+          int mesh = wreck ? M_WING_R : a.meshLo;
           d.pieces.push_back({mesh, Vec3(), Quat(), Vec3(s, s * rng.range(0.6f, 1.0f), s * rng.range(0.6f, 1.0f)), a.color, a.material, rng.uniform(), wreck ? 0.6f : 0.0f, 0.0f});
           d.pos = hitPos;
           d.rot = normalize(Quat(rng.range(-1, 1), rng.range(-1, 1), rng.range(-1, 1), rng.range(-1, 1)));
@@ -550,7 +624,7 @@ void World::fractureAsteroid(size_t idx, Vec3 dir, float overkill) {
   Vec3 u1 = normalize(cross(dir, rng.unit()), Vec3(1, 0, 0)), u2 = normalize(cross(dir, u1), Vec3(0, 1, 0));
   float speed = clampf(2.5f + overkill * 0.04f + 12.0f / std::sqrt(R), 2.5f, 16.0f);
   float phase = rng.range(0, 2 * PI);
-  int kind = a.mesh == M_CRYSTAL ? 2 : (ice ? 1 : (wreck ? 3 : 0));
+  int kind = ice ? (a.scale.x > a.scale.y ? 2 : 1) : (wreck ? 3 : 0);
   Rng r(rng.next());
   size_t first = asteroids.size();
   for (int i = 0; i < n; ++i) {

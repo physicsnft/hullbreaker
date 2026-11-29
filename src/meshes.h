@@ -14,7 +14,6 @@ enum MeshId {
   M_PRISM,   // hexagonal prism along Z
   M_WING_R,  // swept, tapered wing segment with an airfoil section; root at -X
   M_WING_L,  // mirror image; root at +X
-  M_CRYSTAL, // hexagonal bipyramid along Y
   M_RBOX,    // box with rounded edges
   M_SQPRISM, // fuselage section: rounded-square bar along Z
   M_NOSE,    // ogive nose, point at -Z
@@ -37,6 +36,8 @@ enum MeshId {
   M_S_WING_PLATE0, M_S_WING_PLATE_LAST = M_S_WING_PLATE0 + 55,
   M_AST0, M_AST1, M_AST2, M_AST3, M_AST4, M_AST5,
   M_ASTLO0, M_ASTLO1, M_ASTLO2, M_ASTLO3, M_ASTLO4, M_ASTLO5,
+  M_ICE0, M_ICE_LAST = M_ICE0 + 5,
+  M_ICELO0, M_ICELO_LAST = M_ICELO0 + 5,
   MESH_COUNT
 };
 const int AST_VARIANTS = 6;

@@ -57,6 +57,10 @@ struct Sector {
   std::vector<Planet> planets;
 };
 
+struct DebrisPiece {
+  int mesh; Vec3 pos; Quat rot; Vec3 scale; Vec3 color; int material; float seed, damage, emissive;
+};
+
 struct Asteroid {
   Vec3 pos, vel;
   Quat rot;
@@ -68,6 +72,7 @@ struct Asteroid {
   int material = MAT_ROCK;
   float seed = 0, damage = 0;
   bool alive = true;
+  std::vector<DebrisPiece> derelict;
 };
 
 struct Projectile {
@@ -79,9 +84,6 @@ struct Projectile {
   bool alive = true;
 };
 
-struct DebrisPiece {
-  int mesh; Vec3 pos; Quat rot; Vec3 scale; Vec3 color; int material; float seed, damage, emissive;
-};
 struct Debris {
   Vec3 pos, vel;
   Quat rot;
@@ -196,6 +198,7 @@ class World {
   void generateSector(uint32_t seed, int type);
   void populate(Rng& r);
   void addAsteroid(Rng& r, Vec3 pos, float radius, int kind);
+  void addDerelict(Rng& r, Vec3 pos, ShipType type, int missingSide, Quat rot);
   void spawnEnemies(Rng& r);
   void stepShip(ShipEntity& s, float dt);
   void fireWeapons(ShipEntity& s, float dt);

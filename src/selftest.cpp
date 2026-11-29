@@ -205,6 +205,34 @@ int runSelfTest() {
   }
   check(varied, "every sector type generates, and different seeds give different enemies");
 
+  World graveyard;
+  graveyard.generate(142, SEC_GRAVEYARD, W_PULSE, W_RAIL, true);
+  bool brokenKestrel = false, strippedFreighter = false;
+  size_t derelictIndex = graveyard.asteroids.size();
+  for (size_t i = 0; i < graveyard.asteroids.size(); ++i) {
+    const Asteroid& body = graveyard.asteroids[i];
+    if (body.derelict.empty()) continue;
+    derelictIndex = i;
+    bool kestrel = false, freighter = false;
+    int wings = 0, engines = 0, cargoPods = 0;
+    for (const DebrisPiece& piece : body.derelict) {
+      kestrel |= piece.mesh == M_S_CANOPY;
+      freighter |= piece.mesh == M_S_FREIGHTER_BRIDGE;
+      if (piece.mesh == M_S_WING0 || piece.mesh == M_S_WING0 + 1) ++wings;
+      if (piece.mesh == M_S_NOZZLE && std::fabs(piece.pos.x) > 4.0f && piece.pos.z > 18.0f) ++engines;
+      if (piece.material == MAT_CONTAINER) ++cargoPods;
+    }
+    brokenKestrel |= kestrel && wings == 1 && engines == 1;
+    strippedFreighter |= freighter && engines == 1 && cargoPods == 2;
+  }
+  check(brokenKestrel && strippedFreighter, "graveyard contains derelict hulls with missing wings, drives and cargo");
+  const size_t beforeFracture = graveyard.asteroids.size();
+  bool scraps = graveyard.debugHitAsteroid(derelictIndex, 1e7f, Vec3(0, 0, -1)) &&
+                !graveyard.asteroids[derelictIndex].alive && graveyard.asteroids.size() > beforeFracture;
+  for (size_t i = beforeFracture; i < graveyard.asteroids.size(); ++i)
+    scraps &= graveyard.asteroids[i].material == MAT_HULL && graveyard.asteroids[i].derelict.empty();
+  check(scraps, "destroyed derelicts break up into loose wreckage");
+
   std::printf("Enemy raiders\n");
   World raid;
   raid.generate(42, SEC_BELT, W_PULSE, W_RAIL, true);

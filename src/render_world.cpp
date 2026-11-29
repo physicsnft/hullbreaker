@@ -634,12 +634,49 @@ void renderWorld(FrameData& fd, const World& w, const Camera& cam) {
 
   // ---- asteroids and wreckage
   for (const Asteroid& a : w.asteroids) {
-    float bound = std::max(a.scale.x, std::max(a.scale.y, a.scale.z)) * 0.6f;
+    const bool wreck = a.material == MAT_HULL;
+    float bound = !a.derelict.empty() ? a.radius / 0.84f :
+                  (wreck ? length(a.scale) * 0.68f : std::max({a.scale.x, a.scale.y, a.scale.z}) * 0.6f);
     if (!visible(a.pos, bound)) continue;
     float dist = length(a.pos - cam.pos);
     if (w.sector.fogDensity * dist > 6.0f) continue;
+    if (!a.derelict.empty()) {
+      for (const DebrisPiece& p : a.derelict) {
+        Mat4 m = fromTRS(a.pos + rotate(a.rot, p.pos), a.rot * p.rot, p.scale);
+        float aligned = std::fabs(p.rot.w) > 0.9999f ? 1.0f : 0.0f;
+        float intensity = p.mesh == M_S_INTAKE ? 0.0f : 1.0f;
+        addInstance(fd, false, p.mesh, m, p.color, 0, p.material, p.damage, p.seed, intensity, p.pos, aligned);
+      }
+      continue;
+    }
     int mesh = (bound / std::max(dist, 1.0f) < 0.05f) ? a.meshLo : a.mesh;
     addInstance(fd, false, mesh, fromTRS(a.pos, a.rot, a.scale), a.color, 0, a.material, a.damage, a.seed, 1.0f);
+    if (!wreck) continue;
+
+    const Vec3 steel(0.11f, 0.13f, 0.14f), paint(0.42f, 0.23f, 0.075f);
+    auto fitting = [&](int id, Vec3 offset, Vec3 size, Vec3 color, int material = MAT_HULL) {
+      Mat4 transform = fromTRS(a.pos + rotate(a.rot, mulv(offset, a.scale)), a.rot, mulv(size, a.scale));
+      addInstance(fd, false, id, transform, color, 0, material, a.damage, a.seed, 1.0f);
+    };
+    if (mesh == M_S_FREIGHTER_BRIDGE) {
+      fitting(M_RBOX, Vec3(0, 0.28f, -0.24f), Vec3(0.76f, 0.31f, 0.16f), steel, MAT_GLASS);
+      for (float side : {-1.0f, 1.0f}) {
+        fitting(M_RBOX, Vec3(side * 0.31f, 0.05f, 0.34f), Vec3(0.22f, 0.37f, 0.53f), steel);
+        fitting(M_ACCESS_PANEL, Vec3(side * 0.32f, 0.45f, 0.16f), Vec3(0.24f, 0.13f, 0.35f), paint, MAT_ACCESS);
+      }
+      fitting(M_TUBE, Vec3(-0.32f, 0.04f, 0.57f), Vec3(0.20f, 0.22f, 0.30f), steel, MAT_ALLOY);
+      fitting(M_RBOX, Vec3(0.35f, -0.30f, 0.03f), Vec3(0.37f, 0.33f, 0.68f), paint);
+    } else if (mesh == M_S_ENGINE_JACKET) {
+      fitting(M_S_NOZZLE, Vec3(0, 0, 0.49f), Vec3(0.85f, 0.85f, 0.52f), steel, MAT_DUCT);
+      fitting(M_TUBE, Vec3(0, 0, -0.49f), Vec3(0.68f, 0.68f, 0.42f), steel, MAT_ALLOY);
+      for (float side : {-1.0f, 1.0f})
+        fitting(M_CYL, Vec3(side * 0.42f, 0.11f, 0.04f), Vec3(0.18f, 0.18f, 0.94f), paint);
+    } else {
+      fitting(M_SQPRISM, Vec3(-0.16f, -0.18f, 0.13f), Vec3(0.73f, 0.18f, 0.18f), steel);
+      fitting(M_ACCESS_PANEL, Vec3(-0.23f, 0.29f, 0.08f), Vec3(0.34f, 0.13f, 0.37f), paint, MAT_ACCESS);
+      for (float x : {-0.46f, -0.27f})
+        fitting(M_RBOX, Vec3(x, -0.08f, 0.33f), Vec3(0.09f, 0.22f, 0.51f), steel, MAT_ALLOY);
+    }
   }
 
   // ---- debris

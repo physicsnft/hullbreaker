@@ -285,8 +285,8 @@ void main() {
     if (kestrelFinish && !weaponFinish) {
       // Lift neutral grime selectively, leaving recessed seams and colored marks intact.
       float neutral = 1.0 - smoothstep(0.07, 0.24, s.albedo.r - s.albedo.b);
-      float exposed = smoothstep(0.66, 0.96, s.ao * d.ao);
-      surfaceColor = mix(surfaceColor, max(surfaceColor, vec3(0.97)), 0.29 * neutral * exposed);
+      float exposed = smoothstep(0.58, 0.92, s.ao * d.ao);
+      surfaceColor = mix(surfaceColor, max(surfaceColor, vec3(0.97)), 0.68 * neutral * exposed);
     }
     albedo = mix(under, albedo, coat) * surfaceColor;
     albedo = mix(albedo, vec3(0.075, 0.036, 0.020), oxide * 0.72) * mix(1.0, s.ao * d.ao, 0.53);
@@ -385,9 +385,13 @@ void main() {
     Surf s = triplanar(envA, envB, vObj * 2.6 + seed * 31.0, nObj, 1.0, 1.0);
     albedo = mix(albedo * 0.5, vec3(0.92, 0.97, 1.0), s.wear) * s.albedo;
     N = TO_WORLD(s.n);
-    float crack = (1.0 - smoothstep(0.0, 0.03 + 0.03 * dmg, abs(fbm3(vObj * 4.5 + seed * 17.0) - 0.5))) * clamp(dmg * 2.2, 0.0, 1.0);
-    albedo *= 1.0 - 0.6 * crack;
-    rough = s.rough; F0d = 0.06; envOcc = s.ao;
+    float fault = abs(fbm3(vObj * 4.5 + seed * 17.0) - 0.5);
+    float crack = 1.0 - smoothstep(0.006, 0.018 + 0.025 * dmg + fwidth(fault), fault);
+    float layers = smoothstep(0.72, 0.96, sin((vObj.y + vObj.z * 0.38
+        + fbm3(vObj * 3.0 + seed * 13.0) * 0.12) * 76.0));
+    albedo = mix(albedo, vec3(0.58, 0.78, 0.92), layers * s.wear * 0.35);
+    albedo *= 1.0 - (0.30 + 0.32 * dmg) * crack;
+    rough = mix(0.22, 0.82, s.wear); F0d = 0.06; envOcc = s.ao;
   } else if (mat == 5) { // ---- hangar deck plating
     vec2 w = vWorld.xz;
     vec2 uv = clamp((w + vec2(50.0, 90.0)) / vec2(100.0, 140.0), vec2(0.001), vec2(0.999));

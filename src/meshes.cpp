@@ -123,20 +123,6 @@ MeshData makeCone(int n) {
   b.quad(r0, r1, t1, t0); b.quad(r3, r2, t2, t3);
   return b.m;
 }
-MeshData makeCrystal() {
-  MB b;
-  Vec3 top(0, 0.5f, 0), bot(0, -0.5f, 0);
-  for (int i = 0; i < 6; ++i) {
-    float a0 = 2 * PI * i / 6, a1 = 2 * PI * (i + 1) / 6;
-    Vec3 p0(std::cos(a0) * 0.3f, 0.12f, std::sin(a0) * 0.3f), p1(std::cos(a1) * 0.3f, 0.12f, std::sin(a1) * 0.3f);
-    Vec3 q0(std::cos(a0) * 0.22f, -0.2f, std::sin(a0) * 0.22f), q1(std::cos(a1) * 0.22f, -0.2f, std::sin(a1) * 0.22f);
-    b.tri(top, p0, p1);
-    b.quad(p0, p1, q1, q0);
-    b.tri(bot, q0, q1);
-  }
-  return b.m;
-}
-
 void icosphere(int level, std::vector<Vec3>& v, std::vector<uint32_t>& idx) {
   const float t = (1.0f + std::sqrt(5.0f)) * 0.5f;
   Vec3 base[12] = {{-1, t, 0}, {1, t, 0}, {-1, -t, 0}, {1, -t, 0}, {0, -1, t}, {0, 1, t},
@@ -217,6 +203,31 @@ MeshData makeAsteroid(uint32_t seed, int level, float& meanRadius) {
   for (auto& d : v) { d = d * (0.5f / maxR); sum += length(d); }
   meanRadius = sum / (float)v.size();
   return smoothFromIndexed(v, idx);
+}
+
+// Offset fracture planes cut a coarse ice mass into an irregular chunk.
+MeshData makeIceChunk(uint32_t seed, int level, float& meanRadius) {
+  std::vector<Vec3> vertices;
+  std::vector<uint32_t> indices;
+  icosphere(level, vertices, indices);
+  Rng rng(seed);
+  struct Cut { Vec3 normal; float depth; };
+  Cut cuts[7];
+  for (auto& cut : cuts) cut = {rng.unit(), rng.range(0.27f, 0.44f)};
+  const Vec3 squash(rng.range(0.78f, 1.0f), rng.range(0.74f, 1.0f), 1.0f);
+  float sum = 0;
+  for (Vec3& direction : vertices) {
+    float radius = 0.43f + 0.07f * fbm3(direction * 2.7f, seed, 3);
+    for (const auto& cut : cuts) {
+      const float facing = dot(direction, cut.normal);
+      if (facing > 0.0f) radius = std::min(radius, cut.depth / facing);
+    }
+    radius += 0.035f * (fbm3(direction * 8.0f, seed + 31, 3) - 0.5f);
+    direction = mulv(direction * radius, squash);
+    sum += length(direction);
+  }
+  meanRadius = sum / vertices.size();
+  return smoothFromIndexed(vertices, indices);
 }
 
 // ---- smooth hull shapes -------------------------------------------------------------
@@ -739,14 +750,16 @@ void buildMeshes(std::vector<MeshData>& out) {
   out[M_NOZZLE] = makeNozzle();
   buildShipMeshes(out);
   g_infoReady = true;
-  out[M_CRYSTAL] = makeCrystal();
   for (int i = 0; i < MESH_COUNT; ++i) g_meshRadius[i] = 0.5f;
-  g_meshRadius[M_CRYSTAL] = 0.3f;
   for (int i = 0; i < AST_VARIANTS; ++i) {
     float mr = 0.4f, mr2 = 0.4f;
     out[M_AST0 + i] = makeAsteroid(100 + i, 4, mr);
-    out[M_ASTLO0 + i] = makeAsteroid(100 + i, 2, mr2);
+    out[M_ASTLO0 + i] = makeAsteroid(100 + i, 3, mr2);
     g_meshRadius[M_AST0 + i] = mr;
     g_meshRadius[M_ASTLO0 + i] = mr;
+    out[M_ICE0 + i] = makeIceChunk(170 + i, 3, mr);
+    out[M_ICELO0 + i] = makeIceChunk(170 + i, 2, mr2);
+    g_meshRadius[M_ICE0 + i] = mr;
+    g_meshRadius[M_ICELO0 + i] = mr;
   }
 }
